@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>E2EE Chat</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <main class="chat">
+        <header class="chat-header">
+            <h1>E2EE chat</h1>
+            <span id="status" class="status status-offline">Nincs kapcsolat</span>
+        </header>
+
+        <ul id="messages" class="messages"></ul>
+
+        <form id="form" class="composer">
+            <input id="name" type="text" placeholder="Neved" maxlength="20" required>
+            <input id="text" type="text" placeholder="Írj üzenetet..." autocomplete="off" required>
+            <button type="submit">Küldés</button>
+        </form>
+    </main>
+
+
+    <script src="client.js"></script>
+</body>
+</html>
