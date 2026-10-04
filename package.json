@@ -1,0 +1,14 @@
+{
+  "name": "e2ee-chat",
+  "version": "0.1.0",
+  "description": "Végpontok között titkosított webes chat alkalmazás (szakdolgozat)",
+  "type": "module",
+  "main": "server/server.js",
+  "scripts": {
+    "start": "node server/server.js"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "ws": "^8.22.0"
+  }
+}
