@@ -1,0 +1,77 @@
+// client/crypto.js
+// A kliensoldali titkosítás összes művelete egy helyen.
+// Séma: ECDH (P-256) kulcscsere -> közös AES-256-GCM kulcs -> üzenetek titkosítása.
+// A privát kulcs nem exportálható, a böngészőből nem tud kikerülni.
+
+const ECDH_PARAMS = {name: 'ECDH', namedCurve: 'P-256'};
+const AES_PARAMS = {name: 'AES-GCM', length: 256};
+const IV_LENGTH = 12; // bájt, ez az AES-GCM ajánlott IV-hossza
+
+// --- Base64 segédfüggvények (a bájtokat így tudjuk JSON-ban küldeni) ---
+
+function toBase64(bytes){
+    let binary = '';
+    for (const b of bytes) binary += String.fromCharCode(b);
+    return btoa(binary);
+}
+
+function fromBase64(str){
+    const binary = atob(str);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+    return bytes;
+}
+
+// --- Kulcspár és kulcscsere ---
+
+//Új ECDH kulcspárt generál. A privát kulcs nem exportálható (extractable: false),
+// a publikus kulcs viszont mindig exportálható.
+export async function generateKeyPair(){
+    return crypto.subtle.generateKey(ECDH_PARAMS, false, ['deriveKey']);
+}
+
+// Publikus kulcs exportálása JWK formában (sima JSON objektum, küldhető a hálózaton).
+export async function exportPublicKey(publicKey) {
+    return crypto.subtle.exportKey('jwk', publicKey);
+}
+
+// A másik fél JWK-ként kapott publikus kulcsának importálása.
+export async function importPublicKey(jwk){
+    return crypto.subtle.importKey('jwk', jwk, ECDH_PARAMS, true, []);
+}
+
+// A saját privát és a másik fél publikus kulcsából közös AES kulcsot vezet le.
+// Mindkét oldal ugyanazt a kulcsot kapja, a kulcs maga sosem megy át a hálózaton.
+export async function deriveSharedKey(privateKey, peerPublicKey){
+    return crypto.subtle.deriveKey(
+        {name: 'ECDH', public:peerPublicKey},
+        privateKey,
+        AES_PARAMS,
+        false,
+        ['encrypt', 'decrypt']
+    );
+}
+
+// --- Titkosítás és visszafejtés ---
+
+// Szöveg titkosítása. Minden üzenethez új, véletlen IV kell:
+// ugyanazzal a kulccsal ugyanazt az IV-t kétszer használni törné a biztonságot.
+export async function encrypt(key, plaintext) {
+  const iv = crypto.getRandomValues(new Uint8Array(IV_LENGTH));
+  const data = new TextEncoder().encode(plaintext);
+  const encrypted = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, data);
+  return {
+    iv: toBase64(iv),
+    ciphertext: toBase64(new Uint8Array(encrypted)),
+  };
+}
+
+// Visszafejtés. Az AES-GCM hitelesít is: ha az üzenetet bárki módosította,
+// vagy rossz a kulcs, a függvény hibát dob, ezt a hívónak kell kezelnie.
+export async function decrypt(key, {iv, ciphertext}){
+    const decrypted = await crypto.subtle.decrypt(
+        {name: 'AES-GCM', iv: fromBase64(iv)},
+        key, fromBase64(ciphertext)
+    );
+    return new TextDecoder().decode(decrypted);
+}
