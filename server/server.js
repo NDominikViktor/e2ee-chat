@@ -12,6 +12,7 @@ import { WebSocketServer, WebSocket } from 'ws';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const CLIENT_DIR = path.resolve(__dirname, '..', 'client');
 const PORT = process.env.PORT || 3000;
+const DEBUG_RELAY = process.env.DEBUG_RELAY === '1'; // csak teszteléshez: kiírja, mit lát a szerver
 
 const MIME_TYPES = {
     '.html': 'text/html; charset=utf-8',
@@ -47,26 +48,44 @@ const server = http.createServer(async (req, res) => {
 // --- WebSocket: üzenetek továbbítása ---
 // maxPayload: 64 KB-nál nagyobb üzenetet a szerver eldob (és bontja a kapcsolatot)
 const wss = new WebSocketServer({ server, maxPayload: 64 * 1024 });
+const MAX_CLIENTS = 2; // egyelőre csak két fős chat
 
-wss.on('connection', (ws) => {
-    console.log(`Új kapcsolat (${wss.clients.size} csatlakozott)`);
-
-    ws.on('message', (data, isBinary) => {
-       // Az üzenetet mindenkinek elküldjük, kivéve a feladónak
-       for (const client of wss.clients){
-        if(client !== ws && client.readyState === WebSocket.OPEN) {
+// Üzenet küldése mindenkinek, kivéve az adott klienst
+function sendToOthers(sender, data, isBinary = false){
+    for(const client of wss.clients){
+        if(client !== sender && client.readyState === WebSocket.OPEN){
             client.send(data, {binary: isBinary});
         }
-       }
-    });
+    }
+}
 
-    ws.on('close', () => {
-        console.log(`Kapcsolat bontva (${wss.clients.size} csatlakozott)`);
-    });
+wss.on('connection', (ws) => {
+    // A harmadik (és további) klienst elutasítjuk
+    if(wss.clients.size > MAX_CLIENTS) {
+        ws.close(1013, 'Room full');
+        return;
+    }
 
-    ws.on('error', (err) => {
-        console.error('Websocket hiba:', err.message);
-    });
+    console.log(`Új kapcsolat (${wss.clients.size} csatlakozott)`);
+
+    // Jelezzük a már bent lévő félnek, hogy valaki csatlakozott.
+  // Ő erre elküldi a publikus kulcsát az újonnan érkezőnek.
+  sendToOthers(ws, JSON.stringify({type: 'peer-joined'}));
+
+  // Az üzenet tartalmához továbbra sem nyúlunk, csak továbbítjuk
+  ws.on('message', (data, isBinary) => {
+    if (DEBUG_RELAY) console.log('Szerver által látott adat:', data.toString());
+    sendToOthers(ws, data, isBinary);
+  });
+
+  ws.on('close', () => {
+    console.log(`Kapcsolat bontva (${wss.clients.size} csatlakozott)`);
+    sendToOthers(ws, JSON.stringify({type: 'peer-left'}));
+  });
+
+   ws.on('error', (err) => {
+    console.error('WebSocket hiba:', err.message);
+  });
 });
 
 server.listen(PORT, () =>{

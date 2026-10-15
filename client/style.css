@@ -46,6 +46,10 @@ body {
     background: #6b2a2a;
 }
 
+.status-waiting{
+    background: #7a5b1c;
+}
+
 .messages{
     flex: 1;
     list-style: none;
