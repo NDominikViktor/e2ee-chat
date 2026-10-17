@@ -75,3 +75,21 @@ export async function decrypt(key, {iv, ciphertext}){
     );
     return new TextDecoder().decode(decrypted);
 }
+
+// --- Ujjlenyomat ---
+
+// A két fél publikus kulcsából számolt rövid azonosító. Mindkét oldal ugyanazt kapja
+// (a sorrend rendezéssel egységes), ha a szerver közben kicserélt egy kulcsot,
+// a két oldal ujjlenyomata eltér, és ezt a felek összehasonlítással észreveszik.
+export async function fingerprint(jwkA, jwkB) {
+  const parts = [jwkA, jwkB].map((k) => `${k.x}.${k.y}`).sort();
+  const digest = await crypto.subtle.digest(
+    'SHA-256',
+    new TextEncoder().encode(parts.join('|'))
+  );
+  const hex = [...new Uint8Array(digest).slice(0, 10)]
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('')
+    .toUpperCase();
+  return hex.match(/.{4}/g).join(' '); // pl. "A1B2 C3D4 E5F6 7890 ABCD"
+}

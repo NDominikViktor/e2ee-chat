@@ -1,28 +1,48 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="hu">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>E2EE Chat</title>
-    <link rel="stylesheet" href="style.css">
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>E2EE Chat</title>
+  <link rel="stylesheet" href="style.css">
 </head>
 <body>
+  <!-- Bejelentkező képernyő -->
+  <section id="login" class="login">
+    <form id="login-form" class="login-box">
+      <h1>E2EE Chat</h1>
+      <input id="login-name" type="text" placeholder="Felhasználónév" maxlength="20" autocomplete="off" required>
+      <button type="submit">Belépés</button>
+      <p id="login-error" class="login-error"></p>
+    </form>
+  </section>
+
+  <!-- Chat felület -->
+  <div id="app" class="app" hidden>
+    <aside class="sidebar">
+      <div class="sidebar-header">
+        <strong id="me"></strong>
+        <span id="status" class="status status-offline">Nincs kapcsolat</span>
+      </div>
+      <ul id="contacts" class="contacts"></ul>
+    </aside>
+
     <main class="chat">
-        <header class="chat-header">
-            <h1>E2EE chat</h1>
-            <span id="status" class="status status-offline">Nincs kapcsolat</span>
-        </header>
+      <header class="chat-header">
+        <h2 id="peer-name">Válassz egy beszélgetőpartnert</h2>
+        <span id="chat-status" class="status"></span>
+      </header>
+      <div id="fingerprint" class="fingerprint" hidden></div>
 
-        <ul id="messages" class="messages"></ul>
+      <ul id="messages" class="messages"></ul>
 
-        <form id="form" class="composer">
-            <input id="name" type="text" placeholder="Neved" maxlength="20" required>
-            <input id="text" type="text" placeholder="Írj üzenetet..." autocomplete="off" required>
-            <button type="submit">Küldés</button>
-        </form>
+      <form id="form" class="composer">
+        <input id="text" type="text" placeholder="Írj üzenetet..." autocomplete="off" required>
+        <button type="submit">Küldés</button>
+      </form>
     </main>
+  </div>
 
-
-    <script type="module" src="client.js"></script>
+  <script type="module" src="client.js"></script>
 </body>
 </html>
