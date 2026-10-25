@@ -13,5 +13,20 @@
     "name": "bib",
     "salt": "bTIHMv5rNbewK5ut2mVcVg==",
     "hash": "TnBDJ/neWGssFVMoKNV9TnKeYQCfW4l8nODXRMxM9+ZbkdpBG+XgNr4e/sAi0Gv/1i1GdeARvDDmbjez/DHENw=="
+  },
+  {
+    "name": "bri",
+    "salt": "Dm/0ZCRCNgt0Ye0RElN4WA==",
+    "hash": "pHbKydG1sHsAO4F3PH3l2TpPXsuy3btonr38MV9l6h623u8VpIDGQko7Wu51VQEhh+rglHYwaBrrth34hQRAyQ=="
+  },
+  {
+    "name": "kati",
+    "salt": "4nUzb5MCkRsaj2QCUnU3Ew==",
+    "hash": "wOMICllI5uPitW2jJHa8oO3J2XrrqSkOUWukhJ/epSmQHxvsy8Nckty/CBzLQnw9b8iuH8hBWlXZgrrJOWn4cA=="
+  },
+  {
+    "name": "peter",
+    "salt": "0vVtf5R+blSIvzHpud4S1Q==",
+    "hash": "AdZYcWyDtDa6lq9kepq5rhn64zdXYZxtfnYzZHXLBne7nio8SMt33Bdp8dsmi9WITs1kj97qXUA8FOM//Ot6jA=="
   }
 ]

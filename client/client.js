@@ -12,7 +12,7 @@ import {
   decrypt,
   fingerprint,
 } from './crypto.js';
-import { loadIdentity, saveIdentity } from './keystore.js';
+import { loadIdentity, saveIdentity, loadPeerKey, savePeerKey } from './keystore.js';
 
 const loginScreen = document.getElementById('login');
 const loginForm = document.getElementById('login-form');
@@ -27,6 +27,9 @@ const contactsEl = document.getElementById('contacts');
 const peerNameEl = document.getElementById('peer-name');
 const chatStatusEl = document.getElementById('chat-status');
 const fingerprintEl = document.getElementById('fingerprint');
+const keyWarningEl = document.getElementById('key-warning');
+const keyWarningText = document.getElementById('key-warning-text');
+const keyAcceptButton = document.getElementById('key-accept');
 const messagesEl = document.getElementById('messages');
 const form = document.getElementById('form');
 const textInput = document.getElementById('text');
@@ -60,7 +63,9 @@ function getConversation(name) {
       sharedKey: null,
       fingerprint: null,
       helloSent: false,
-      messages: [], // {kind: 'own' | 'peer' | 'system', text}
+      trust: null,   // 'new' (első találkozás), 'known' (egyezik), 'changed' (megváltozott)
+      pending: null, // elfogadásra váró új kulcs: { jwk }
+      messages: [],  // {kind: 'own' | 'peer' | 'system', text}
       unread: 0,
     });
   }
@@ -162,7 +167,7 @@ function renderContacts() {
     li.className = key === activeKey ? 'contact active' : 'contact';
 
     const label = document.createElement('span');
-    label.textContent = (conv?.sharedKey ? '🔒 ' : '') + name;
+    label.textContent = (conv?.trust === 'changed' ? '⚠️ ' : conv?.sharedKey ? '🔒 ' : '') + name;
     li.append(label);
 
     if (conv?.unread > 0) {
@@ -186,6 +191,7 @@ function renderChat() {
     chatStatusEl.textContent = '';
     chatStatusEl.className = 'status';
     fingerprintEl.hidden = true;
+    keyWarningEl.hidden = true;
     textInput.disabled = true;
     sendButton.disabled = true;
     return;
@@ -193,20 +199,35 @@ function renderChat() {
 
   peerNameEl.textContent = conv.name;
   const secure = conv.sharedKey !== null;
-  chatStatusEl.textContent = secure ? 'Titkosított' : 'Kulcscsere...';
-  chatStatusEl.className = `status ${secure ? 'status-online' : 'status-waiting'}`;
+  const changed = conv.trust === 'changed';
+
+  if (changed) {
+    chatStatusEl.textContent = 'Kulcs megváltozott!';
+    chatStatusEl.className = 'status status-offline';
+  } else {
+    chatStatusEl.textContent = secure ? 'Titkosított' : 'Kulcscsere...';
+    chatStatusEl.className = `status ${secure ? 'status-online' : 'status-waiting'}`;
+  }
 
   if (conv.fingerprint) {
     const code = document.createElement('code');
     code.textContent = conv.fingerprint;
     fingerprintEl.replaceChildren(
-      'Ujjlenyomat: ',
+      changed ? 'Az új kulcs ujjlenyomata: ' : 'Ujjlenyomat: ',
       code,
       ' – hasonlítsd össze a partnereddel más csatornán (telefon, élőben).'
     );
     fingerprintEl.hidden = false;
   } else {
     fingerprintEl.hidden = true;
+  }
+
+  keyWarningEl.hidden = !changed;
+  if (changed) {
+    keyWarningText.textContent =
+      `${conv.name} kulcsa megváltozott, mióta utoljára beszéltetek. ` +
+      'Lehet, hogy új böngészőből lépett be, de az is lehet, hogy valaki közbeavatkozik. ' +
+      'Ellenőrizd az új ujjlenyomatot a partnereddel más csatornán, és csak utána fogadd el.';
   }
 
   textInput.disabled = !secure;
@@ -224,11 +245,43 @@ function sendHello(conv) {
   conv.helloSent = true;
 }
 
-async function handleHello(from, jwk) {
-  const conv = getConversation(from);
+// A partner kulcsából közös kulcsot és ujjlenyomatot készít, a beszélgetés biztonságossá válik.
+async function establish(conv, jwk) {
   const peerKey = await importPublicKey(jwk);
   conv.sharedKey = await deriveSharedKey(keyPair.privateKey, peerKey);
   conv.fingerprint = await fingerprint(myPublicJwk, jwk);
+  conv.pending = null;
+}
+
+async function handleHello(from, jwk) {
+  const conv = getConversation(from);
+
+  // Ismerjük-e már ezt a partnert? Ha igen, a kulcsa egyezik-e a korábbival?
+  let stored = null;
+  try {
+    stored = (await loadPeerKey(myName, conv.name)) ?? null;
+  } catch (err) {
+    console.warn('A partner kulcsának betöltése nem sikerült:', err);
+  }
+
+  if (stored && (stored.x !== jwk.x || stored.y !== jwk.y)) {
+    // A kulcs megváltozott: nem fogadjuk el automatikusan, amíg a felhasználó nem dönt.
+    // Addig nincs közös kulcs, így küldeni és fogadni sem lehet.
+    conv.sharedKey = null;
+    conv.fingerprint = await fingerprint(myPublicJwk, jwk);
+    conv.pending = { jwk };
+    conv.trust = 'changed';
+  } else {
+    await establish(conv, jwk);
+    conv.trust = stored ? 'known' : 'new';
+    if (!stored) {
+      try {
+        await savePeerKey(myName, conv.name, jwk); // első találkozás: megjegyezzük
+      } catch (err) {
+        console.warn('A partner kulcsának mentése nem sikerült:', err);
+      }
+    }
+  }
 
   // Ha mi még nem küldtünk kulcsot, most válaszolunk (egyszer, így nincs oda-vissza ismétlés)
   if (!conv.helloSent) sendHello(conv);
@@ -236,6 +289,25 @@ async function handleHello(from, jwk) {
   renderContacts();
   if (activeKey === from.toLowerCase()) renderChat();
 }
+
+// A felhasználó elfogadja a partner új kulcsát: ezt jegyezzük meg ezentúl.
+keyAcceptButton.addEventListener('click', async () => {
+  const conv = activeConversation();
+  if (!conv?.pending) return;
+
+  const { jwk } = conv.pending;
+  try {
+    await savePeerKey(myName, conv.name, jwk);
+  } catch (err) {
+    console.warn('A partner kulcsának mentése nem sikerült:', err);
+  }
+  await establish(conv, jwk);
+  conv.trust = 'known';
+  conv.messages.push({ kind: 'system', text: 'Az új kulcs elfogadva.' });
+
+  renderContacts();
+  renderChat();
+});
 
 // --- Beszélgetés kiválasztása ---
 

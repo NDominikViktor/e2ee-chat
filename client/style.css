@@ -247,3 +247,20 @@ input {
   font-size: 0.8rem;
   opacity: 0.6;
 }
+
+/* --- Kulcsváltozás figyelmeztetés --- */
+
+.key-warning {
+  padding: 10px 16px;
+  background: #6b2a2a;
+  border-bottom: 1px solid #8a3a3a;
+  font-size: 0.85rem;
+}
+
+.key-warning p {
+  margin: 0 0 8px;
+}
+
+.key-warning button {
+  background: #a33a3a;
+}
