@@ -1,7 +1,7 @@
 // client/client.js
-// Bejelentkezés, névjegyzék, beszélgetésenkénti kulcscsere és titkosított üzenetváltás.
-// Minden partnerhez külön közös kulcs tartozik. A szerver csak a címzettet látja,
-// az üzenet tartalmát (iv + ciphertext) nem tudja értelmezni.
+// Regisztráció/belépés, tartós identitáskulcs, névjegyzék, beszélgetésenkénti
+// kulcscsere és titkosított üzenetváltás. Minden partnerhez külön közös kulcs tartozik.
+// A szerver csak a címzettet látja, az üzenet tartalmát (iv + ciphertext) nem.
 
 import {
   generateKeyPair,
@@ -12,10 +12,13 @@ import {
   decrypt,
   fingerprint,
 } from './crypto.js';
+import { loadIdentity, saveIdentity } from './keystore.js';
 
 const loginScreen = document.getElementById('login');
 const loginForm = document.getElementById('login-form');
 const loginName = document.getElementById('login-name');
+const loginPassword = document.getElementById('login-password');
+const registerButton = document.getElementById('register-btn');
 const loginError = document.getElementById('login-error');
 const appEl = document.getElementById('app');
 const meEl = document.getElementById('me');
@@ -32,13 +35,16 @@ const sendButton = form.querySelector('button');
 const LOGIN_ERRORS = {
   invalid: 'Érvénytelen név (1-20 karakter: betű, szám, _ . -).',
   taken: 'Ez a név már foglalt.',
+  'weak-password': 'A jelszó legalább 8 karakter legyen.',
+  'bad-credentials': 'Hibás név vagy jelszó.',
+  'already-online': 'Ez a fiók már be van lépve.',
 };
 
 // --- Állapot ---
 
 let socket = null;
 let myName = null;
-let keyPair = null;       // saját ECDH kulcspár (egy munkamenetre, minden partnerhez ugyanaz)
+let keyPair = null;       // a fiók tartós ECDH kulcspárja (belépés után töltődik be)
 let myPublicJwk = null;   // a saját publikus kulcs küldhető formában
 let onlineUsers = [];     // a többi online felhasználó neve
 let activeKey = null;     // a kiválasztott partner kisbetűs neve
@@ -69,11 +75,40 @@ function sendJson(obj) {
   if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(obj));
 }
 
+// --- Identitáskulcs ---
+
+// Betölti a fiók mentett kulcspárját, ha nincs, újat készít és elmenti.
+// Így a kulcs (és az ujjlenyomat) frissítés után is ugyanaz marad.
+async function loadOrCreateIdentity(name) {
+  try {
+    const stored = await loadIdentity(name);
+    if (stored?.keyPair && stored?.publicJwk) return stored;
+  } catch (err) {
+    console.warn('Az identitáskulcs betöltése nem sikerült:', err);
+  }
+
+  const newKeyPair = await generateKeyPair();
+  const identity = {
+    keyPair: newKeyPair,
+    publicJwk: await exportPublicKey(newKeyPair.publicKey),
+  };
+  try {
+    await saveIdentity(name, identity);
+  } catch (err) {
+    console.warn('Az identitáskulcs mentése nem sikerült, csak erre a munkamenetre él:', err);
+  }
+  return identity;
+}
+
 // --- Megjelenítés ---
 
 function setConnection(online) {
   statusEl.textContent = online ? 'Kapcsolódva' : 'Nincs kapcsolat';
   statusEl.className = `status ${online ? 'status-online' : 'status-offline'}`;
+}
+
+function setAuthBusy(busy) {
+  for (const button of loginForm.querySelectorAll('button')) button.disabled = busy;
 }
 
 function showLogin() {
@@ -243,7 +278,7 @@ async function handleEncryptedMessage({ from, iv, ciphertext }) {
 function syncConversations() {
   const online = new Set(onlineUsers.map((n) => n.toLowerCase()));
 
-  // Aki kilépett, annak a beszélgetése és a kulcsa megszűnik
+  // Aki kilépett, annak a beszélgetése és a közös kulcsa megszűnik
   for (const key of [...conversations.keys()]) {
     if (!online.has(key)) {
       conversations.delete(key);
@@ -259,9 +294,12 @@ function syncConversations() {
 
 function resetSession() {
   myName = null;
+  keyPair = null;
+  myPublicJwk = null;
   onlineUsers = [];
   activeKey = null;
   conversations.clear();
+  loginPassword.value = '';
   showLogin();
 }
 
@@ -269,14 +307,21 @@ async function handleServerMessage(event) {
   const msg = JSON.parse(event.data);
 
   switch (msg.type) {
-    case 'login-ok':
+    case 'login-ok': {
+      const identity = await loadOrCreateIdentity(msg.name);
+      keyPair = identity.keyPair;
+      myPublicJwk = identity.publicJwk;
       myName = msg.name;
+      loginPassword.value = '';
       loginError.textContent = '';
+      setAuthBusy(false);
       showApp();
       renderContacts();
       renderChat();
       break;
+    }
     case 'login-error':
+      setAuthBusy(false);
       loginError.textContent = LOGIN_ERRORS[msg.reason] ?? 'Sikertelen belépés.';
       break;
     case 'users':
@@ -285,6 +330,7 @@ async function handleServerMessage(event) {
       syncConversations();
       break;
     case 'hello':
+      if (!keyPair) break;
       await handleHello(String(msg.from), msg.key);
       break;
     case 'message':
@@ -307,7 +353,7 @@ function connect() {
   socket = new WebSocket(`${protocol}://${location.host}`);
 
   // Az üzeneteket sorban dolgozzuk fel, így egy gyors egymásutáni hello és üzenet
-  // nem előzheti meg egymást a kulcs levezetése közben.
+  // nem előzheti meg egymást (és a login-ok utáni kulcsbetöltés sem).
   let queue = Promise.resolve();
 
   socket.addEventListener('open', () => setConnection(true));
@@ -318,24 +364,39 @@ function connect() {
       .catch((err) => console.warn('Hibás üzenet érkezett:', err));
   });
 
-  socket.addEventListener('close', () => {
+  socket.addEventListener('close', (event) => {
     const wasLoggedIn = myName !== null;
     resetSession();
+    setAuthBusy(false);
     setConnection(false);
-    if (wasLoggedIn) loginError.textContent = 'A kapcsolat megszakadt, jelentkezz be újra.';
+    if (event.code === 1008) {
+      loginError.textContent = 'Túl sok sikertelen próbálkozás, próbáld újra egy kis idő múlva.';
+    } else if (wasLoggedIn) {
+      loginError.textContent = 'A kapcsolat megszakadt, jelentkezz be újra.';
+    }
     setTimeout(connect, 2000); // újracsatlakozás 2 mp múlva
   });
 }
 
 // --- Űrlapok ---
 
-loginForm.addEventListener('submit', (event) => {
-  event.preventDefault();
+function submitAuth(type) {
   if (socket?.readyState !== WebSocket.OPEN) {
     loginError.textContent = 'Nincs kapcsolat a szerverrel.';
     return;
   }
-  sendJson({ type: 'login', name: loginName.value.trim() });
+  loginError.textContent = '';
+  setAuthBusy(true);
+  sendJson({ type, name: loginName.value.trim(), password: loginPassword.value });
+}
+
+loginForm.addEventListener('submit', (event) => {
+  event.preventDefault();
+  submitAuth('login');
+});
+
+registerButton.addEventListener('click', () => {
+  if (loginForm.reportValidity()) submitAuth('register');
 });
 
 form.addEventListener('submit', async (event) => {
@@ -358,10 +419,4 @@ form.addEventListener('submit', async (event) => {
 
 // --- Indulás ---
 
-async function init() {
-  keyPair = await generateKeyPair(); // előbb kell kulcspár, csak utána kapcsolódunk
-  myPublicJwk = await exportPublicKey(keyPair.publicKey);
-  connect();
-}
-
-init();
+connect();

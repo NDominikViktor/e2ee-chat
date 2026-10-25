@@ -3,5 +3,15 @@
     "name": "anna",
     "salt": "ed3gXtIEHpLjkyZrf+bzDw==",
     "hash": "qfGs2UpIu2PUWzeSiACJwln7kE7WTmyPEiw8YBgG3lEpOG8nHB1FzqBe+bbkjXkBq+LinH8ipFRj+PmCipVabg=="
+  },
+  {
+    "name": "bro",
+    "salt": "4h4MIJkQSJ1LwNlw/bW6QA==",
+    "hash": "GvEbA6cE3HG6WymdoHHotXUbF5IculncgIceBHCCPUF5v9aHyloJBV59lYeQ42vZ7lGAoAcrU1xd+qEdSwv41g=="
+  },
+  {
+    "name": "bib",
+    "salt": "bTIHMv5rNbewK5ut2mVcVg==",
+    "hash": "TnBDJ/neWGssFVMoKNV9TnKeYQCfW4l8nODXRMxM9+ZbkdpBG+XgNr4e/sAi0Gv/1i1GdeARvDDmbjez/DHENw=="
   }
 ]

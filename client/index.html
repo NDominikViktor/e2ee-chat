@@ -11,8 +11,11 @@
   <section id="login" class="login">
     <form id="login-form" class="login-box">
       <h1>E2EE Chat</h1>
-      <input id="login-name" type="text" placeholder="Felhasználónév" maxlength="20" autocomplete="off" required>
+      <input id="login-name" type="text" placeholder="Felhasználónév" maxlength="20" autocomplete="username" required>
+      <input id="login-password" type="password" placeholder="Jelszó" maxlength="128" autocomplete="current-password" required>
       <button type="submit">Belépés</button>
+      <button type="button" id="register-btn" class="secondary">Regisztráció</button>
+      <p class="login-hint">Regisztrációhoz a jelszó legalább 8 karakter legyen.</p>
       <p id="login-error" class="login-error"></p>
     </form>
   </section>

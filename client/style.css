@@ -235,3 +235,15 @@ input {
 .composer #text {
   flex: 1;
 }
+
+/* --- Belépő: másodlagos gomb és súgó --- */
+
+.login-box button.secondary {
+  background: #3a444c;
+}
+
+.login-hint {
+  margin: 0;
+  font-size: 0.8rem;
+  opacity: 0.6;
+}
