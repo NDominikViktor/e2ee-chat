@@ -135,9 +135,18 @@ function showApp() {
   meEl.textContent = myName;
 }
 
+function formatTime(ts) {
+  return new Date(ts).toLocaleString('hu-HU', {
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
 // Üzenet kirakása. A tartalmat textContent-tel írjuk be (nem innerHTML),
 // így a bejövő szöveg nem tud HTML-ként/scriptként értelmeződni (XSS ellen).
-function appendMessage(conv, { kind, text }) {
+function appendMessage(conv, { kind, text, ts }) {
   const li = document.createElement('li');
   li.className = kind === 'own' ? 'message own' : kind === 'system' ? 'message system' : 'message';
 
@@ -152,10 +161,16 @@ function appendMessage(conv, { kind, text }) {
   textEl.textContent = text;
   li.append(textEl);
 
+  if (ts) {
+    const timeEl = document.createElement('span');
+    timeEl.className = 'time';
+    timeEl.textContent = formatTime(ts);
+    li.append(timeEl);
+  }
+
   messagesEl.append(li);
   messagesEl.scrollTop = messagesEl.scrollHeight;
 }
-
 function renderContacts() {
   contactsEl.replaceChildren();
 
@@ -261,12 +276,11 @@ function renderChat() {
       'Ellenőrizd az új ujjlenyomatot a partnereddel más csatornán, és csak utána fogadd el.';
   }
 
-  // Egyelőre csak online partnernek lehet írni, az offline üzenetsor a következő lépés
-  const canSend = secure && peerOnline;
-  textInput.disabled = !canSend;
-  sendButton.disabled = !canSend;
+  // Offline partnernek is lehet írni: a szerver eltárolja, és belépéskor kézbesíti
+  textInput.disabled = !secure;
+  sendButton.disabled = !secure;
   textInput.placeholder =
-    secure && !peerOnline ? 'A partner offline, az offline üzenetek hamarosan jönnek' : DEFAULT_PLACEHOLDER;
+    secure && !peerOnline ? 'A partner offline, az üzenet később érkezik meg' : DEFAULT_PLACEHOLDER;
 
   for (const m of conv.messages) appendMessage(conv, m);
 }
@@ -365,9 +379,11 @@ async function selectPeer(name) {
 
 // --- Üzenet fogadása ---
 
-async function handleEncryptedMessage({ from, iv, ciphertext }) {
+async function handleEncryptedMessage({ from, iv, ciphertext, ts }) {
   const conv = getConversation(String(from));
   await ensurePeerKey(conv); // ha még nem beszéltünk, a kulcsot a címtárból vesszük
+
+  const time = typeof ts === 'number' ? ts : Date.now();
 
   let entry;
   if (!conv.sharedKey) {
@@ -379,7 +395,7 @@ async function handleEncryptedMessage({ from, iv, ciphertext }) {
     try {
       const plaintext = await decrypt(conv.sharedKey, { iv, ciphertext });
       const { text } = JSON.parse(plaintext);
-      entry = { kind: 'peer', text: String(text) };
+      entry = { kind: 'peer', text: String(text), ts: time };
     } catch {
       entry = { kind: 'system', text: 'Egy üzenetet nem sikerült visszafejteni.' };
     }
@@ -459,11 +475,11 @@ async function handleServerMessage(event) {
     case 'delivery-error': {
       const conv = conversations.get(String(msg.to).toLowerCase());
       if (conv) {
-        const text =
-          msg.reason === 'offline'
-            ? 'Az üzenet nem kézbesíthető, a partner nincs online.'
-            : 'Az üzenet nem kézbesíthető, ismeretlen címzett.';
-        const entry = { kind: 'system', text };
+        const texts = {
+          'queue-full': 'Az üzenet nem lett elmentve, a partner üzenetsora megtelt.',
+          unknown: 'Az üzenet nem kézbesíthető, ismeretlen címzett.',
+        };
+        const entry = { kind: 'system', text: texts[msg.reason] ?? 'Az üzenet nem kézbesíthető.' };
         conv.messages.push(entry);
         if (activeKey === conv.name.toLowerCase()) appendMessage(conv, entry);
       }
@@ -526,7 +542,7 @@ registerButton.addEventListener('click', () => {
 form.addEventListener('submit', async (event) => {
   event.preventDefault();
   const conv = activeConversation();
-  if (!conv?.sharedKey || directory.get(activeKey)?.online !== true) return;
+  if (!conv?.sharedKey) return;
 
   const text = textInput.value.trim();
   if (!text) return;
@@ -534,7 +550,7 @@ form.addEventListener('submit', async (event) => {
   const payload = await encrypt(conv.sharedKey, JSON.stringify({ text }));
   sendJson({ type: 'message', to: conv.name, ...payload });
 
-  const entry = { kind: 'own', text };
+  const entry = { kind: 'own', text, ts: Date.now() };
   conv.messages.push(entry);
   appendMessage(conv, entry); // a saját üzenetet közvetlenül mutatjuk
   textInput.value = '';

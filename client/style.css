@@ -288,3 +288,12 @@ input {
 .contact.is-offline .contact-label {
   opacity: 0.6;
 }
+
+/* --- Üzenet időpontja --- */
+
+.message .time {
+  display: block;
+  margin-top: 2px;
+  font-size: 0.7rem;
+  opacity: 0.5;
+}

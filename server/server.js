@@ -20,6 +20,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const CLIENT_DIR = path.resolve(__dirname, '..', 'client');
 const DATA_DIR = path.resolve(__dirname, '..', 'data');
 const ACCOUNTS_FILE = path.join(DATA_DIR, 'users.json');
+const QUEUE_FILE = path.join(DATA_DIR, 'queue.json');
 const PORT = process.env.PORT || 3000;
 const DEBUG_RELAY = process.env.DEBUG_RELAY === '1'; // csak teszteléshez: kiírja, mit lát a szerver
 
@@ -37,6 +38,7 @@ const MAX_PASSWORD = 128;
 const MAX_FAILED_ATTEMPTS = 5; // ennyi sikertelen próbálkozás után bontjuk a kapcsolatot
 const FAIL_DELAY_MS = 500; // minden sikertelen próbálkozás ennyit késik (lassítja a találgatást)
 const MAX_FIELD_LENGTH = 32 * 1024; // az iv és a ciphertext mező felső korlátja
+const MAX_QUEUED_PER_USER = 500; // egy címzettnek legfeljebb ennyi offline üzenet várakozhat
 
 // --- Fiókok: kisbetűs név -> { name, salt, hash, publicKey } ---
 
@@ -54,17 +56,49 @@ async function loadAccounts() {
 }
 
 // Mentés ideiglenes fájlon át, hogy egy megszakadt írás ne rontsa el a meglévő fájlt.
-// Az írásokat sorba állítjuk, így nem futhatnak egymásra.
-let saveQueue = Promise.resolve();
-function saveAccounts() {
-  saveQueue = saveQueue
-    .then(async () => {
-      const tmp = `${ACCOUNTS_FILE}.tmp`;
-      await writeFile(tmp, JSON.stringify([...accounts.values()], null, 2));
-      await rename(tmp, ACCOUNTS_FILE);
-    })
-    .catch((err) => console.error('A fiókok mentése nem sikerült:', err.message));
-  return saveQueue;
+// Az írásokat fájlonként sorba állítjuk, így nem futhatnak egymásra.
+function createSaver(file, getData) {
+  let chain = Promise.resolve();
+  return () => {
+    chain = chain
+      .then(async () => {
+        const tmp = `${file}.tmp`;
+        await writeFile(tmp, JSON.stringify(getData(), null, 2));
+        await rename(tmp, file);
+      })
+      .catch((err) => console.error(`Mentés nem sikerült (${path.basename(file)}):`, err.message));
+    return chain;
+  };
+}
+
+const saveAccounts = createSaver(ACCOUNTS_FILE, () => [...accounts.values()]);
+
+// --- Offline üzenetsor: kisbetűs címzett -> [{ from, iv, ciphertext, ts }] ---
+// Csak titkosított üzenetek kerülnek ide, a szerver a tartalmukat nem látja.
+const queue = new Map();
+const saveQueue = createSaver(QUEUE_FILE, () => Object.fromEntries(queue));
+
+async function loadQueue() {
+  try {
+    const data = JSON.parse(await readFile(QUEUE_FILE, 'utf8'));
+    for (const [key, list] of Object.entries(data)) {
+      if (Array.isArray(list) && list.length > 0) queue.set(key, list);
+    }
+  } catch (err) {
+    if (err.code !== 'ENOENT') throw err; // hiányzó fájl rendben van (első indulás)
+  }
+}
+
+// A felhasználónak címzett, várakozó üzenetek kézbesítése belépéskor.
+async function deliverQueued(ws, key) {
+  const pending = queue.get(key);
+  if (!pending?.length || ws.readyState !== WebSocket.OPEN) return;
+
+  for (const entry of pending) {
+    send(ws, { type: 'message', ...entry });
+  }
+  queue.delete(key);
+  await saveQueue();
 }
 
 async function hashPassword(password) {
@@ -204,6 +238,7 @@ async function handleAuth(ws, msg) {
 
     send(ws, { type: 'login-ok', name: displayName });
     broadcastDirectory();
+    await deliverQueued(ws, key);
   } finally {
     ws.authBusy = false;
   }
@@ -270,21 +305,30 @@ wss.on('connection', (ws) => {
       return;
     }
 
-    const target = users.get(targetKey);
-    if (!target) {
-      // Az offline üzenetsor a következő lépés, addig nem kézbesíthető
-      send(ws, { type: 'delivery-error', to: msg.to, reason: 'offline' });
-      return;
-    }
-
-    // A "from" mezőt a szerver tölti ki, így a feladó nem tud más nevében üzenni.
+        // A "from" és a "ts" mezőt a szerver tölti ki, így a feladó nem tud más nevében üzenni.
     // Csak a várt mezőket adjuk tovább.
-    send(target.ws, {
-      type: 'message',
+    const entry = {
       from: users.get(ws.userKey).name,
       iv: msg.iv,
       ciphertext: msg.ciphertext,
-    });
+      ts: Date.now(),
+    };
+
+    const target = users.get(targetKey);
+    if (target) {
+      send(target.ws, { type: 'message', ...entry });
+      return;
+    }
+
+    // A címzett offline: eltároljuk, és belépéskor kézbesítjük
+    const pending = queue.get(targetKey) ?? [];
+    if (pending.length >= MAX_QUEUED_PER_USER) {
+      send(ws, { type: 'delivery-error', to: msg.to, reason: 'queue-full' });
+      return;
+    }
+    pending.push(entry);
+    queue.set(targetKey, pending);
+    saveQueue();
   });
 
   ws.on('close', () => {
@@ -302,6 +346,7 @@ wss.on('connection', (ws) => {
 
 // --- Indulás ---
 await loadAccounts();
+await loadQueue();
 dummyAccount = await hashPassword('dummy-password');
 
 server.listen(PORT, () => {
