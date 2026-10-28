@@ -33,7 +33,10 @@
     <main class="chat">
       <header class="chat-header">
         <h2 id="peer-name">Válassz egy beszélgetőpartnert</h2>
-        <span id="chat-status" class="status"></span>
+        <div class="actions">
+          <span id="chat-status" class="status"></span>
+          <button type="button" id="clear-history" class="small" hidden>Előzmények törlése</button>
+        </div>
       </header>
       <div id="fingerprint" class="fingerprint" hidden></div>
       <div id="key-warning" class="key-warning" hidden>

@@ -13,7 +13,7 @@ import {
   decrypt,
   fingerprint,
 } from './crypto.js';
-import { loadIdentity, saveIdentity, loadPeerKey, savePeerKey } from './keystore.js';
+import { loadIdentity, saveIdentity, loadPeerKey, savePeerKey, addMessage, loadMessages, clearMessages } from './keystore.js';
 
 const loginScreen = document.getElementById('login');
 const loginForm = document.getElementById('login-form');
@@ -31,6 +31,7 @@ const fingerprintEl = document.getElementById('fingerprint');
 const keyWarningEl = document.getElementById('key-warning');
 const keyWarningText = document.getElementById('key-warning-text');
 const keyAcceptButton = document.getElementById('key-accept');
+const clearHistoryButton = document.getElementById('clear-history');
 const messagesEl = document.getElementById('messages');
 const form = document.getElementById('form');
 const textInput = document.getElementById('text');
@@ -71,6 +72,7 @@ function getConversation(name) {
       messages: [],  // {kind: 'own' | 'peer' | 'system', text}
       unread: 0,
       work: null,    // a kulcsfeldolgozás sorba állítására
+      historyPromise: null, // az előzmény betöltése (egyszer fut le beszélgetésenként)
     });
   }
   return conversations.get(key);
@@ -82,6 +84,30 @@ function activeConversation() {
 
 function sendJson(obj) {
   if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(obj));
+}
+
+// A beszélgetés mentett előzményének betöltése, a memóriában lévő üzenetek elé.
+// Beszélgetésenként csak egyszer fut le, és minden mentés előtt meg kell várni,
+// így nem keletkezhet duplikáció.
+function loadHistory(conv) {
+  conv.historyPromise ??= (async () => {
+    try {
+      const stored = await loadMessages(myName, conv.name);
+      const history = stored.map(({ kind, text, ts }) => ({ kind, text, ts }));
+      conv.messages = [...history, ...conv.messages];
+    } catch (err) {
+      console.warn('Az előzmény betöltése nem sikerült:', err);
+    }
+  })();
+  return conv.historyPromise;
+}
+
+// Üzenet mentése az előzménybe (rendszerüzeneteket nem mentünk).
+function persist(conv, entry) {
+  if (entry.kind === 'system') return;
+  addMessage(myName, conv.name, entry).catch((err) =>
+    console.warn('Az üzenet mentése nem sikerült:', err)
+  );
 }
 
 function keyIdOf(jwk) {
@@ -226,12 +252,14 @@ function renderChat() {
     chatStatusEl.className = 'status';
     fingerprintEl.hidden = true;
     keyWarningEl.hidden = true;
+    clearHistoryButton.hidden = true;
     textInput.disabled = true;
     textInput.placeholder = DEFAULT_PLACEHOLDER;
     sendButton.disabled = true;
     return;
   }
 
+  clearHistoryButton.hidden = false;
   const peer = directory.get(activeKey);
   const peerOnline = peer?.online === true;
   const hasKey = Boolean(peer?.key);
@@ -360,6 +388,23 @@ keyAcceptButton.addEventListener('click', async () => {
   renderChat();
 });
 
+// Az aktív beszélgetés előzményének törlése
+clearHistoryButton.addEventListener('click', async () => {
+  const conv = activeConversation();
+  if (!conv) return;
+  if (!confirm(`Biztosan törlöd az előzményt ${conv.name} partnerrel? Ez nem vonható vissza.`)) return;
+
+  await loadHistory(conv);
+  try {
+    await clearMessages(myName, conv.name);
+  } catch (err) {
+    console.warn('Az előzmény törlése nem sikerült:', err);
+    return;
+  }
+  conv.messages = [];
+  renderChat();
+});
+
 // --- Beszélgetés kiválasztása ---
 
 async function selectPeer(name) {
@@ -370,7 +415,7 @@ async function selectPeer(name) {
   renderChat();
   textInput.focus();
 
-  await ensurePeerKey(conv);
+  await Promise.all([loadHistory(conv), ensurePeerKey(conv)]);
   if (activeKey === name.toLowerCase()) {
     renderContacts();
     renderChat();
@@ -382,6 +427,7 @@ async function selectPeer(name) {
 async function handleEncryptedMessage({ from, iv, ciphertext, ts }) {
   const conv = getConversation(String(from));
   await ensurePeerKey(conv); // ha még nem beszéltünk, a kulcsot a címtárból vesszük
+  await loadHistory(conv); // az előzmény előbb töltődjön be, mint az új üzenet mentése
 
   const time = typeof ts === 'number' ? ts : Date.now();
 
@@ -402,6 +448,7 @@ async function handleEncryptedMessage({ from, iv, ciphertext, ts }) {
   }
 
   conv.messages.push(entry);
+  persist(conv, entry);
   if (activeKey === conv.name.toLowerCase()) {
     appendMessage(conv, entry);
   } else {
@@ -543,6 +590,7 @@ form.addEventListener('submit', async (event) => {
   event.preventDefault();
   const conv = activeConversation();
   if (!conv?.sharedKey) return;
+  await loadHistory(conv);
 
   const text = textInput.value.trim();
   if (!text) return;
@@ -552,6 +600,7 @@ form.addEventListener('submit', async (event) => {
 
   const entry = { kind: 'own', text, ts: Date.now() };
   conv.messages.push(entry);
+  persist(conv, entry);
   appendMessage(conv, entry); // a saját üzenetet közvetlenül mutatjuk
   textInput.value = '';
   textInput.focus();

@@ -3,11 +3,13 @@
 //  - identities: a saját identitáskulcs, fiókonként (a nem exportálható CryptoKey
 //    objektumot a böngésző közvetlenül el tudja tárolni)
 //  - peers: a partnerek először látott publikus kulcsa (trust on first use)
+//  - messages: a helyi üzenet-előzmény (visszafejtett szöveg, csak ebben a böngészőben)
 
 const DB_NAME = 'e2ee-chat';
-const DB_VERSION = 2;
+const DB_VERSION = 3;
 const IDENTITIES = 'identities';
 const PEERS = 'peers';
+const MESSAGES = 'messages';
 
 function openDb() {
   return new Promise((resolve, reject) => {
@@ -16,6 +18,10 @@ function openDb() {
       const db = request.result;
       if (!db.objectStoreNames.contains(IDENTITIES)) db.createObjectStore(IDENTITIES);
       if (!db.objectStoreNames.contains(PEERS)) db.createObjectStore(PEERS);
+      if (!db.objectStoreNames.contains(MESSAGES)) {
+        const store = db.createObjectStore(MESSAGES, { keyPath: 'id', autoIncrement: true });
+        store.createIndex('conv', 'conv'); // egy beszélgetés üzeneteinek gyors lekérése
+      }
     };
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error);
@@ -51,17 +57,48 @@ export function saveIdentity(name, identity) {
 // --- Partnerek kulcsai ---
 // A kulcs neve: "saját név|partner neve" (a nevekben nem lehet "|" karakter).
 
-function peerId(me, peer) {
+function pairId(me, peer) {
   return `${me.toLowerCase()}|${peer.toLowerCase()}`;
 }
 
 // Visszaadja a partnerhez mentett { x, y } publikus kulcsot, vagy undefined-ot.
 export function loadPeerKey(me, peer) {
-  return withStore(PEERS, 'readonly', (store) => store.get(peerId(me, peer)));
+  return withStore(PEERS, 'readonly', (store) => store.get(pairId(me, peer)));
 }
 
 export function savePeerKey(me, peer, jwk) {
   return withStore(PEERS, 'readwrite', (store) =>
-    store.put({ x: jwk.x, y: jwk.y }, peerId(me, peer))
+    store.put({ x: jwk.x, y: jwk.y }, pairId(me, peer))
   );
+}
+
+// --- Üzenet-előzmény ---
+
+// Egy üzenet mentése: { kind: 'own' | 'peer', text, ts }
+export function addMessage(me, peer, { kind, text, ts }) {
+  return withStore(MESSAGES, 'readwrite', (store) =>
+    store.add({ conv: pairId(me, peer), kind, text, ts })
+  );
+}
+
+// A beszélgetés összes üzenete, a mentés sorrendjében (az id automatikusan növekszik).
+export function loadMessages(me, peer) {
+  return withStore(MESSAGES, 'readonly', (store) =>
+    store.index('conv').getAll(IDBKeyRange.only(pairId(me, peer)))
+  );
+}
+
+// A beszélgetés összes üzenetének törlése.
+export function clearMessages(me, peer) {
+  return withStore(MESSAGES, 'readwrite', (store) => {
+    const request = store.index('conv').openKeyCursor(IDBKeyRange.only(pairId(me, peer)));
+    request.onsuccess = () => {
+      const cursor = request.result;
+      if (cursor) {
+        store.delete(cursor.primaryKey);
+        cursor.continue();
+      }
+    };
+    return request;
+  });
 }
