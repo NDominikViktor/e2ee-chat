@@ -28,11 +28,23 @@
   {
     "name": "kati",
     "salt": "4nUzb5MCkRsaj2QCUnU3Ew==",
-    "hash": "wOMICllI5uPitW2jJHa8oO3J2XrrqSkOUWukhJ/epSmQHxvsy8Nckty/CBzLQnw9b8iuH8hBWlXZgrrJOWn4cA=="
+    "hash": "wOMICllI5uPitW2jJHa8oO3J2XrrqSkOUWukhJ/epSmQHxvsy8Nckty/CBzLQnw9b8iuH8hBWlXZgrrJOWn4cA==",
+    "publicKey": {
+      "kty": "EC",
+      "crv": "P-256",
+      "x": "CspsBT4msHfh6AdndFEQpyGzv4ggk6f4JwDeQ05yikE",
+      "y": "_QsNZ6Dn-q94mn1l5K7D8DKILVlkFt-1ibC0VF1qhbI"
+    }
   },
   {
     "name": "peter",
     "salt": "0vVtf5R+blSIvzHpud4S1Q==",
-    "hash": "AdZYcWyDtDa6lq9kepq5rhn64zdXYZxtfnYzZHXLBne7nio8SMt33Bdp8dsmi9WITs1kj97qXUA8FOM//Ot6jA=="
+    "hash": "AdZYcWyDtDa6lq9kepq5rhn64zdXYZxtfnYzZHXLBne7nio8SMt33Bdp8dsmi9WITs1kj97qXUA8FOM//Ot6jA==",
+    "publicKey": {
+      "kty": "EC",
+      "crv": "P-256",
+      "x": "zoICT_jLiPj0Jci75T7b9RHzeGHZwaKGS7aisNa8hZ8",
+      "y": "zGhxT854ZLZ7XtRazytj3PglxN3_dhSZ4xynJmQfExI"
+    }
   }
 ]

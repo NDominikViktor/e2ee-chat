@@ -1,6 +1,7 @@
 // client/client.js
-// Regisztráció/belépés, tartós identitáskulcs, névjegyzék, beszélgetésenkénti
-// kulcscsere és titkosított üzenetváltás. Minden partnerhez külön közös kulcs tartozik.
+// Regisztráció/belépés, tartós identitáskulcs, kulcs-címtár, beszélgetésenkénti
+// közös kulcs és titkosított üzenetváltás. A partner publikus kulcsát a szerver
+// címtárából vesszük, így a partnernek nem kell online lennie a kulcs levezetéséhez.
 // A szerver csak a címzettet látja, az üzenet tartalmát (iv + ciphertext) nem.
 
 import {
@@ -35,6 +36,8 @@ const form = document.getElementById('form');
 const textInput = document.getElementById('text');
 const sendButton = form.querySelector('button');
 
+const DEFAULT_PLACEHOLDER = 'Írj üzenetet...';
+
 const LOGIN_ERRORS = {
   invalid: 'Érvénytelen név (1-20 karakter: betű, szám, _ . -).',
   taken: 'Ez a név már foglalt.',
@@ -49,10 +52,10 @@ let socket = null;
 let myName = null;
 let keyPair = null;       // a fiók tartós ECDH kulcspárja (belépés után töltődik be)
 let myPublicJwk = null;   // a saját publikus kulcs küldhető formában
-let onlineUsers = [];     // a többi online felhasználó neve
+let directory = new Map(); // kisbetűs név -> { name, online, key } (a saját fiókunk nélkül)
 let activeKey = null;     // a kiválasztott partner kisbetűs neve
 
-// Beszélgetések: kisbetűs név -> {name, sharedKey, fingerprint, helloSent, messages, unread}
+// Beszélgetések: kisbetűs név -> {name, sharedKey, keyId, fingerprint, trust, pending, messages, unread}
 const conversations = new Map();
 
 function getConversation(name) {
@@ -61,12 +64,13 @@ function getConversation(name) {
     conversations.set(key, {
       name,
       sharedKey: null,
+      keyId: null,   // a legutóbb feldolgozott partnerkulcs azonosítója
       fingerprint: null,
-      helloSent: false,
       trust: null,   // 'new' (első találkozás), 'known' (egyezik), 'changed' (megváltozott)
       pending: null, // elfogadásra váró új kulcs: { jwk }
       messages: [],  // {kind: 'own' | 'peer' | 'system', text}
       unread: 0,
+      work: null,    // a kulcsfeldolgozás sorba állítására
     });
   }
   return conversations.get(key);
@@ -78,6 +82,10 @@ function activeConversation() {
 
 function sendJson(obj) {
   if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(obj));
+}
+
+function keyIdOf(jwk) {
+  return `${jwk.x}.${jwk.y}`;
 }
 
 // --- Identitáskulcs ---
@@ -151,23 +159,34 @@ function appendMessage(conv, { kind, text }) {
 function renderContacts() {
   contactsEl.replaceChildren();
 
-  if (onlineUsers.length === 0) {
+  if (directory.size === 0) {
     const empty = document.createElement('li');
     empty.className = 'contacts-empty';
-    empty.textContent = 'Nincs más online felhasználó.';
+    empty.textContent = 'Még nincs más regisztrált felhasználó.';
     contactsEl.append(empty);
     return;
   }
 
-  for (const name of onlineUsers) {
-    const key = name.toLowerCase();
+  // Az online felhasználók előre kerülnek, a többi név szerint
+  const entries = [...directory.values()].sort(
+    (a, b) => Number(b.online) - Number(a.online) || a.name.localeCompare(b.name)
+  );
+
+  for (const user of entries) {
+    const key = user.name.toLowerCase();
     const conv = conversations.get(key);
 
     const li = document.createElement('li');
-    li.className = key === activeKey ? 'contact active' : 'contact';
+    li.className = `contact${key === activeKey ? ' active' : ''}${user.online ? ' is-online' : ' is-offline'}`;
 
     const label = document.createElement('span');
-    label.textContent = (conv?.trust === 'changed' ? '⚠️ ' : conv?.sharedKey ? '🔒 ' : '') + name;
+    label.className = 'contact-label';
+
+    const dot = document.createElement('span');
+    dot.className = 'dot';
+
+    const marker = conv?.trust === 'changed' ? '⚠️ ' : conv?.sharedKey ? '🔒 ' : '';
+    label.append(dot, marker + user.name);
     li.append(label);
 
     if (conv?.unread > 0) {
@@ -177,7 +196,7 @@ function renderContacts() {
       li.append(badge);
     }
 
-    li.addEventListener('click', () => selectPeer(name));
+    li.addEventListener('click', () => selectPeer(user.name));
     contactsEl.append(li);
   }
 }
@@ -193,19 +212,27 @@ function renderChat() {
     fingerprintEl.hidden = true;
     keyWarningEl.hidden = true;
     textInput.disabled = true;
+    textInput.placeholder = DEFAULT_PLACEHOLDER;
     sendButton.disabled = true;
     return;
   }
 
-  peerNameEl.textContent = conv.name;
+  const peer = directory.get(activeKey);
+  const peerOnline = peer?.online === true;
+  const hasKey = Boolean(peer?.key);
   const secure = conv.sharedKey !== null;
   const changed = conv.trust === 'changed';
+
+  peerNameEl.textContent = conv.name;
 
   if (changed) {
     chatStatusEl.textContent = 'Kulcs megváltozott!';
     chatStatusEl.className = 'status status-offline';
+  } else if (!hasKey) {
+    chatStatusEl.textContent = 'Nincs kulcs';
+    chatStatusEl.className = 'status status-waiting';
   } else {
-    chatStatusEl.textContent = secure ? 'Titkosított' : 'Kulcscsere...';
+    chatStatusEl.textContent = secure ? 'Titkosított' : 'Kulcs ellenőrzése...';
     chatStatusEl.className = `status ${secure ? 'status-online' : 'status-waiting'}`;
   }
 
@@ -217,6 +244,10 @@ function renderChat() {
       code,
       ' – hasonlítsd össze a partnereddel más csatornán (telefon, élőben).'
     );
+    fingerprintEl.hidden = false;
+  } else if (!hasKey) {
+    fingerprintEl.textContent =
+      'Ez a felhasználó még nem töltött fel kulcsot (még nem lépett be az új verzióval).';
     fingerprintEl.hidden = false;
   } else {
     fingerprintEl.hidden = true;
@@ -230,33 +261,35 @@ function renderChat() {
       'Ellenőrizd az új ujjlenyomatot a partnereddel más csatornán, és csak utána fogadd el.';
   }
 
-  textInput.disabled = !secure;
-  sendButton.disabled = !secure;
+  // Egyelőre csak online partnernek lehet írni, az offline üzenetsor a következő lépés
+  const canSend = secure && peerOnline;
+  textInput.disabled = !canSend;
+  sendButton.disabled = !canSend;
+  textInput.placeholder =
+    secure && !peerOnline ? 'A partner offline, az offline üzenetek hamarosan jönnek' : DEFAULT_PLACEHOLDER;
 
   for (const m of conv.messages) appendMessage(conv, m);
 }
 
-// --- Kulcscsere ---
-
-// A saját publikus kulcs elküldése egy konkrét partnernek.
-// A privát kulcs a böngészőből nem távozik.
-function sendHello(conv) {
-  sendJson({ type: 'hello', to: conv.name, key: myPublicJwk });
-  conv.helloSent = true;
-}
+// --- Partner kulcsa (címtár + trust on first use) ---
 
 // A partner kulcsából közös kulcsot és ujjlenyomatot készít, a beszélgetés biztonságossá válik.
 async function establish(conv, jwk) {
   const peerKey = await importPublicKey(jwk);
   conv.sharedKey = await deriveSharedKey(keyPair.privateKey, peerKey);
   conv.fingerprint = await fingerprint(myPublicJwk, jwk);
+  conv.keyId = keyIdOf(jwk);
   conv.pending = null;
 }
 
-async function handleHello(from, jwk) {
-  const conv = getConversation(from);
+// Megnézi a címtárban a partner kulcsát, és összeveti a korábban elmentettel.
+async function processPeerKey(conv) {
+  if (!myName || !keyPair) return;
 
-  // Ismerjük-e már ezt a partnert? Ha igen, a kulcsa egyezik-e a korábbival?
+  const jwk = directory.get(conv.name.toLowerCase())?.key;
+  if (!jwk) return; // még nem töltött fel kulcsot
+  if (conv.keyId === keyIdOf(jwk)) return; // ezt a kulcsot már feldolgoztuk
+
   let stored = null;
   try {
     stored = (await loadPeerKey(myName, conv.name)) ?? null;
@@ -271,23 +304,27 @@ async function handleHello(from, jwk) {
     conv.fingerprint = await fingerprint(myPublicJwk, jwk);
     conv.pending = { jwk };
     conv.trust = 'changed';
-  } else {
-    await establish(conv, jwk);
-    conv.trust = stored ? 'known' : 'new';
-    if (!stored) {
-      try {
-        await savePeerKey(myName, conv.name, jwk); // első találkozás: megjegyezzük
-      } catch (err) {
-        console.warn('A partner kulcsának mentése nem sikerült:', err);
-      }
-    }
+    conv.keyId = keyIdOf(jwk);
+    return;
   }
 
-  // Ha mi még nem küldtünk kulcsot, most válaszolunk (egyszer, így nincs oda-vissza ismétlés)
-  if (!conv.helloSent) sendHello(conv);
+  await establish(conv, jwk);
+  conv.trust = stored ? 'known' : 'new';
+  if (!stored) {
+    try {
+      await savePeerKey(myName, conv.name, jwk); // első találkozás: megjegyezzük
+    } catch (err) {
+      console.warn('A partner kulcsának mentése nem sikerült:', err);
+    }
+  }
+}
 
-  renderContacts();
-  if (activeKey === from.toLowerCase()) renderChat();
+// A feldolgozásokat beszélgetésenként sorba állítjuk, így nem futhatnak egymásra.
+function ensurePeerKey(conv) {
+  conv.work = (conv.work ?? Promise.resolve())
+    .then(() => processPeerKey(conv))
+    .catch((err) => console.warn('A partner kulcsának feldolgozása nem sikerült:', err));
+  return conv.work;
 }
 
 // A felhasználó elfogadja a partner új kulcsát: ezt jegyezzük meg ezentúl.
@@ -311,33 +348,45 @@ keyAcceptButton.addEventListener('click', async () => {
 
 // --- Beszélgetés kiválasztása ---
 
-function selectPeer(name) {
+async function selectPeer(name) {
   const conv = getConversation(name);
   activeKey = name.toLowerCase();
   conv.unread = 0;
-  if (!conv.helloSent) sendHello(conv); // az első megnyitáskor indul a kulcscsere
   renderContacts();
   renderChat();
   textInput.focus();
+
+  await ensurePeerKey(conv);
+  if (activeKey === name.toLowerCase()) {
+    renderContacts();
+    renderChat();
+  }
 }
 
 // --- Üzenet fogadása ---
 
 async function handleEncryptedMessage({ from, iv, ciphertext }) {
-  const conv = conversations.get(String(from).toLowerCase());
-  if (!conv?.sharedKey) return;
+  const conv = getConversation(String(from));
+  await ensurePeerKey(conv); // ha még nem beszéltünk, a kulcsot a címtárból vesszük
 
   let entry;
-  try {
-    const plaintext = await decrypt(conv.sharedKey, { iv, ciphertext });
-    const { text } = JSON.parse(plaintext);
-    entry = { kind: 'peer', text: String(text) };
-  } catch {
-    entry = { kind: 'system', text: 'Egy üzenetet nem sikerült visszafejteni.' };
+  if (!conv.sharedKey) {
+    entry = {
+      kind: 'system',
+      text: 'Üzenet érkezett, de nem fejthető vissza (a partner kulcsa nem megbízható vagy hiányzik).',
+    };
+  } else {
+    try {
+      const plaintext = await decrypt(conv.sharedKey, { iv, ciphertext });
+      const { text } = JSON.parse(plaintext);
+      entry = { kind: 'peer', text: String(text) };
+    } catch {
+      entry = { kind: 'system', text: 'Egy üzenetet nem sikerült visszafejteni.' };
+    }
   }
 
   conv.messages.push(entry);
-  if (activeKey === from.toLowerCase()) {
+  if (activeKey === conv.name.toLowerCase()) {
     appendMessage(conv, entry);
   } else {
     conv.unread += 1;
@@ -345,18 +394,17 @@ async function handleEncryptedMessage({ from, iv, ciphertext }) {
   }
 }
 
-// --- Online lista szinkronizálása ---
+// --- Címtár frissítése ---
 
-function syncConversations() {
-  const online = new Set(onlineUsers.map((n) => n.toLowerCase()));
+async function handleUsers(list) {
+  directory = new Map(
+    list
+      .filter((u) => u.name.toLowerCase() !== myName.toLowerCase())
+      .map((u) => [u.name.toLowerCase(), u])
+  );
 
-  // Aki kilépett, annak a beszélgetése és a közös kulcsa megszűnik
-  for (const key of [...conversations.keys()]) {
-    if (!online.has(key)) {
-      conversations.delete(key);
-      if (key === activeKey) activeKey = null;
-    }
-  }
+  // Ha egy partner kulcsa közben megváltozott, azt a már megnyitott beszélgetéseknél is észrevesszük
+  await Promise.all([...conversations.values()].map((conv) => ensurePeerKey(conv)));
 
   renderContacts();
   renderChat();
@@ -368,7 +416,7 @@ function resetSession() {
   myName = null;
   keyPair = null;
   myPublicJwk = null;
-  onlineUsers = [];
+  directory = new Map();
   activeKey = null;
   conversations.clear();
   loginPassword.value = '';
@@ -390,20 +438,20 @@ async function handleServerMessage(event) {
       showApp();
       renderContacts();
       renderChat();
+      // A publikus kulcs feltöltése a címtárba (a privát kulcs nem hagyja el a böngészőt)
+      sendJson({ type: 'publish-key', key: myPublicJwk });
       break;
     }
     case 'login-error':
       setAuthBusy(false);
       loginError.textContent = LOGIN_ERRORS[msg.reason] ?? 'Sikertelen belépés.';
       break;
+    case 'key-error':
+      console.warn('A szerver elutasította a publikus kulcsot:', msg.reason);
+      break;
     case 'users':
       if (myName === null) break;
-      onlineUsers = msg.users.filter((n) => n.toLowerCase() !== myName.toLowerCase());
-      syncConversations();
-      break;
-    case 'hello':
-      if (!keyPair) break;
-      await handleHello(String(msg.from), msg.key);
+      await handleUsers(msg.users);
       break;
     case 'message':
       await handleEncryptedMessage(msg);
@@ -411,7 +459,11 @@ async function handleServerMessage(event) {
     case 'delivery-error': {
       const conv = conversations.get(String(msg.to).toLowerCase());
       if (conv) {
-        const entry = { kind: 'system', text: 'Az üzenet nem kézbesíthető, a partner nincs online.' };
+        const text =
+          msg.reason === 'offline'
+            ? 'Az üzenet nem kézbesíthető, a partner nincs online.'
+            : 'Az üzenet nem kézbesíthető, ismeretlen címzett.';
+        const entry = { kind: 'system', text };
         conv.messages.push(entry);
         if (activeKey === conv.name.toLowerCase()) appendMessage(conv, entry);
       }
@@ -424,8 +476,8 @@ function connect() {
   const protocol = location.protocol === 'https:' ? 'wss' : 'ws';
   socket = new WebSocket(`${protocol}://${location.host}`);
 
-  // Az üzeneteket sorban dolgozzuk fel, így egy gyors egymásutáni hello és üzenet
-  // nem előzheti meg egymást (és a login-ok utáni kulcsbetöltés sem).
+  // Az üzeneteket sorban dolgozzuk fel, így a login-ok utáni kulcsbetöltés és a
+  // gyors egymásutáni üzenetek nem előzhetik meg egymást.
   let queue = Promise.resolve();
 
   socket.addEventListener('open', () => setConnection(true));
@@ -474,7 +526,7 @@ registerButton.addEventListener('click', () => {
 form.addEventListener('submit', async (event) => {
   event.preventDefault();
   const conv = activeConversation();
-  if (!conv?.sharedKey) return;
+  if (!conv?.sharedKey || directory.get(activeKey)?.online !== true) return;
 
   const text = textInput.value.trim();
   if (!text) return;

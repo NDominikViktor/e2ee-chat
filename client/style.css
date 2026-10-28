@@ -264,3 +264,27 @@ input {
 .key-warning button {
   background: #a33a3a;
 }
+
+/* --- Névjegyzék: online/offline jelzés --- */
+
+.contact-label {
+  display: flex;
+  align-items: center;
+}
+
+.contact .dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 8px;
+  border-radius: 50%;
+  background: #555;
+}
+
+.contact.is-online .dot {
+  background: #3fb56b;
+}
+
+.contact.is-offline .contact-label {
+  opacity: 0.6;
+}
