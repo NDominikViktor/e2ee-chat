@@ -2,7 +2,13 @@
   {
     "name": "anna",
     "salt": "ed3gXtIEHpLjkyZrf+bzDw==",
-    "hash": "qfGs2UpIu2PUWzeSiACJwln7kE7WTmyPEiw8YBgG3lEpOG8nHB1FzqBe+bbkjXkBq+LinH8ipFRj+PmCipVabg=="
+    "hash": "qfGs2UpIu2PUWzeSiACJwln7kE7WTmyPEiw8YBgG3lEpOG8nHB1FzqBe+bbkjXkBq+LinH8ipFRj+PmCipVabg==",
+    "publicKey": {
+      "kty": "EC",
+      "crv": "P-256",
+      "x": "J9hMdTyRIeZP9J8o_3KKD_1LIBe8A1XSuKwhKDArNIs",
+      "y": "4bUgCEDQkylLfrKj_p6e4-oY6Ls3NaE8_IloFgX5jfM"
+    }
   },
   {
     "name": "bro",

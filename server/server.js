@@ -1,14 +1,15 @@
 // server/server.js
 // Relay szerver: statikus fájlokat szolgál ki a client/ mappából, a WebSocket részen
-// pedig regisztrációt, belépést és felhasználónév szerinti üzenet-útválasztást végez.
+// regisztrációt, belépést, publikus kulcs-címtárat és üzenet-útválasztást végez.
 // A szerver nem látja az üzenetek tartalmát (az titkosított), csak a címzettet.
-// A jelszavakat nem tároljuk, csak a sózott scrypt hash-üket.
+// A jelszavakat nem tároljuk, csak a sózott scrypt hash-üket. A privát kulcsok
+// sosem kerülnek a szerverre, csak a publikusak.
 
 import http from 'node:http';
 import { readFile, writeFile, rename, mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { scrypt, randomBytes, timingSafeEqual } from 'node:crypto';
+import { scrypt, randomBytes, timingSafeEqual, createPublicKey } from 'node:crypto';
 import { promisify } from 'node:util';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { WebSocketServer, WebSocket } from 'ws';
@@ -30,13 +31,14 @@ const MIME_TYPES = {
 };
 
 const NAME_PATTERN = /^[\p{L}\p{N}_.-]{1,20}$/u; // betű, szám, _ . - és max. 20 karakter
+const COORDINATE = /^[A-Za-z0-9_-]{43}$/; // P-256 koordináta base64url-ben (32 bájt)
 const MIN_PASSWORD = 8;
 const MAX_PASSWORD = 128;
 const MAX_FAILED_ATTEMPTS = 5; // ennyi sikertelen próbálkozás után bontjuk a kapcsolatot
 const FAIL_DELAY_MS = 500; // minden sikertelen próbálkozás ennyit késik (lassítja a találgatást)
-const RELAYED_TYPES = new Set(['hello', 'message']); // ezeket továbbítjuk a címzettnek
+const MAX_FIELD_LENGTH = 32 * 1024; // az iv és a ciphertext mező felső korlátja
 
-// --- Fiókok: kisbetűs név -> { name, salt, hash } ---
+// --- Fiókok: kisbetűs név -> { name, salt, hash, publicKey } ---
 
 const accounts = new Map();
 let dummyAccount = null; // ismeretlen név esetén ezzel számolunk, hogy az idő ne áruljon el semmit
@@ -78,6 +80,23 @@ async function verifyPassword(password, account) {
   return timingSafeEqual(actual, expected); // állandó idejű összehasonlítás
 }
 
+// A kliens által küldött publikus kulcs ellenőrzése. Csak a szükséges mezőket tartjuk meg,
+// és ellenőrizzük, hogy a pont valóban a P-256 görbén van-e.
+function sanitizePublicKey(jwk) {
+  if (!jwk || typeof jwk !== 'object') return null;
+  if (jwk.kty !== 'EC' || jwk.crv !== 'P-256') return null;
+  if (typeof jwk.x !== 'string' || typeof jwk.y !== 'string') return null;
+  if (!COORDINATE.test(jwk.x) || !COORDINATE.test(jwk.y)) return null;
+
+  const clean = { kty: 'EC', crv: 'P-256', x: jwk.x, y: jwk.y };
+  try {
+    createPublicKey({ key: clean, format: 'jwk' }); // hibát dob, ha nem érvényes pont
+  } catch {
+    return null;
+  }
+  return clean;
+}
+
 // --- HTTP: a kliens fájlok kiszolgálása ---
 const server = http.createServer(async (req, res) => {
   const urlPath = new URL(req.url, 'http://localhost').pathname;
@@ -115,11 +134,23 @@ function send(ws, obj) {
   }
 }
 
-// Az online felhasználók listájának kiküldése mindenkinek
-function broadcastUserList() {
-  const list = [...users.values()].map((u) => u.name);
+// A címtár: minden regisztrált felhasználó, online jelzéssel és publikus kulccsal.
+// A kulcs null, ha a felhasználó még nem töltött fel egyet.
+function buildDirectory() {
+  return [...accounts.values()]
+    .map((account) => ({
+      name: account.name,
+      online: users.has(account.name.toLowerCase()),
+      key: account.publicKey ?? null,
+    }))
+    .sort((a, b) => a.name.localeCompare(b.name));
+}
+
+// A címtár kiküldése minden bejelentkezett felhasználónak
+function broadcastDirectory() {
+  const directory = buildDirectory();
   for (const { ws } of users.values()) {
-    send(ws, { type: 'users', users: list });
+    send(ws, { type: 'users', users: directory });
   }
 }
 
@@ -154,7 +185,7 @@ async function handleAuth(ws, msg) {
       if (accounts.has(key)) return await reject(ws, 'taken');
       const { salt, hash } = await hashPassword(password);
       if (accounts.has(key)) return await reject(ws, 'taken'); // közben más foglalta le
-      accounts.set(key, { name, salt, hash });
+      accounts.set(key, { name, salt, hash, publicKey: null });
       await saveAccounts();
       console.log(`Új fiók: ${name}`);
     } else {
@@ -172,10 +203,28 @@ async function handleAuth(ws, msg) {
     console.log(`Bejelentkezett: ${displayName} (${users.size} online)`);
 
     send(ws, { type: 'login-ok', name: displayName });
-    broadcastUserList();
+    broadcastDirectory();
   } finally {
     ws.authBusy = false;
   }
+}
+
+// A bejelentkezett felhasználó publikus kulcsának feltöltése (belépés után a kliens ezt küldi).
+// Új böngészőből belépve a kulcs lecserélődik, ezt a partnerek kulcsváltozásként látják majd.
+async function handlePublishKey(ws, rawKey) {
+  const key = sanitizePublicKey(rawKey);
+  if (!key) {
+    send(ws, { type: 'key-error', reason: 'invalid' });
+    return;
+  }
+
+  const account = accounts.get(ws.userKey);
+  if (!account) return;
+  account.publicKey = key;
+  await saveAccounts();
+
+  send(ws, { type: 'key-ok' });
+  broadcastDirectory();
 }
 
 wss.on('connection', (ws) => {
@@ -199,31 +248,50 @@ wss.on('connection', (ws) => {
       return;
     }
 
-    // Innentől csak bejelentkezett felhasználó küldhet üzenetet
+    // Innentől csak bejelentkezett felhasználó küldhet bármit
     if (!ws.userKey) return;
-    if (!RELAYED_TYPES.has(msg.type) || typeof msg.to !== 'string') return;
 
-    // A jelszó és más érzékeny mező ide nem kerülhet, az adat itt már csak
-    // hello vagy titkosított message.
+    if (msg.type === 'publish-key') {
+      handlePublishKey(ws, msg.key).catch((err) => console.error('Kulcsmentési hiba:', err.message));
+      return;
+    }
+
+    if (msg.type !== 'message' || typeof msg.to !== 'string') return;
+    if (typeof msg.iv !== 'string' || typeof msg.ciphertext !== 'string') return;
+    if (msg.iv.length > MAX_FIELD_LENGTH || msg.ciphertext.length > MAX_FIELD_LENGTH) return;
+
+    // Itt már csak titkosított üzenet lehet: a szerver a címzettet és az iv/ciphertext
+    // mezőket látja, a tartalmat nem.
     if (DEBUG_RELAY) console.log('Szerver által látott adat:', data.toString());
 
-    const target = users.get(msg.to.toLowerCase());
+    const targetKey = msg.to.toLowerCase();
+    if (!accounts.has(targetKey)) {
+      send(ws, { type: 'delivery-error', to: msg.to, reason: 'unknown' });
+      return;
+    }
+
+    const target = users.get(targetKey);
     if (!target) {
-      send(ws, { type: 'delivery-error', to: msg.to });
+      // Az offline üzenetsor a következő lépés, addig nem kézbesíthető
+      send(ws, { type: 'delivery-error', to: msg.to, reason: 'offline' });
       return;
     }
 
     // A "from" mezőt a szerver tölti ki, így a feladó nem tud más nevében üzenni.
-    // Minden más mező (pl. iv, ciphertext, key) érintetlenül megy tovább.
-    const { to, ...rest } = msg;
-    send(target.ws, { ...rest, from: users.get(ws.userKey).name });
+    // Csak a várt mezőket adjuk tovább.
+    send(target.ws, {
+      type: 'message',
+      from: users.get(ws.userKey).name,
+      iv: msg.iv,
+      ciphertext: msg.ciphertext,
+    });
   });
 
   ws.on('close', () => {
     if (ws.userKey && users.get(ws.userKey)?.ws === ws) {
       users.delete(ws.userKey);
       console.log(`Kilépett: ${ws.userKey} (${users.size} online)`);
-      broadcastUserList();
+      broadcastDirectory();
     }
   });
 
