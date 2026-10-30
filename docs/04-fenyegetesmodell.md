@@ -80,14 +80,14 @@ Ez a legfontosabb korlát, és a szakdolgozatban nyíltan ki kell mondani: a sze
 
 A `data/users.json` és a `data/queue.json` kiszivárgásakor a támadó csak scrypt hash-eket, publikus kulcsokat és titkosított üzeneteket kap. A hash-ek ellen offline találgatás lehetséges, ezért fontos az erős jelszó.
 
-### 9. Üzenetek módosítása a szerveren
+### 9. Üzenetek módosítása, újrajátszása és visszatükrözése a szerveren
 
-- **Védelem:** az AES-GCM hitelesít, egy módosított üzenet visszafejtése hibával meghiúsul, a kliens jelzi.
-- **Maradék kockázat:** a szerver az üzeneteket **eldobhatja, újrajátszhatja, átrendezheti, sőt visszatükrözheti** a feladónak (lásd a [Korlátokat](05-korlatok.md)).
+- **Védelem:** az AES-GCM hitelesít, egy módosított üzenet visszafejtése hibával meghiúsul. Az irányonként külön kulcs miatt egy **visszatükrözött** üzenet (amit a szerver a feladónak küld vissza) nem fejthető vissza. A titkosított tartalomban utazó **sorszám** miatt egy **újrajátszott** üzenet észrevehető és eldobásra kerül, az **átrendezés** vagy **kiesés** hiányként jelenik meg. A kliens mindegyikről rendszerüzenetet ír ki. A viselkedés a szerver `DEBUG_TAMPER` tesztkapcsolójával szimulálható (lásd [Futtatás és tesztelés](06-futtatas-es-teszteles.md)).
+- **Maradék kockázat:** a szerver az üzeneteket továbbra is **eldobhatja vagy késleltetheti**, ezt a kliens csak a sorszámugrásból veszi észre, a hiányzó üzenet nem áll helyre. Az átrendezett üzenet késve érkező tagja eldobásra kerül.
 
 ### 10. Feladó megszemélyesítése
 
-A `from` mezőt a szerver tölti ki a hitelesített munkamenet alapján, a kliens nem tud más nevében üzenni. A tartalom hitelességét a közös kulcs adja (csak a két fél ismeri). Rosszindulatú szerver ellen ez a hitelesítés nem teljes.
+A `from` mezőt a szerver tölti ki a hitelesített munkamenet alapján, a kliens nem tud más nevében üzenni. A tartalom hitelességét a kulcsok adják: az irányonként külön kulcs miatt csak a feladó tud olyan üzenetet készíteni, amelyet a címzett a „feladótól érkező” kulccsal visszafejt. A szerver a `from` mezőt hamisíthatja, de a visszafejtés ilyenkor sikertelen.
 
 ### 11. Túlterhelés
 
@@ -108,6 +108,6 @@ A `from` mezőt a szerver tölti ki a hitelesített munkamenet alapján, a klien
 | Kulcscsere a szerver által (MITM) | **részben**: ujjlenyomat és TOFU, az első találkozásnál csak ellenőrzéssel |
 | Rosszindulatú klienskód a szervertől | **nem** |
 | Metaadatok védelme | **nem** |
-| Üzenetek újrajátszása és visszatükrözése | **nem** |
+| Üzenetek újrajátszása és visszatükrözése | **igen**: észrevehető és eldobásra kerül (az eldobás és a késleltetés nem akadályozható meg) |
 | Helyi hozzáférés elleni védelem | **részben** |
 | Forward secrecy | **nem** |

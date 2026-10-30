@@ -1,37 +1,18 @@
 # Korlátok és továbbfejlesztés
 
-Az alkalmazás egy működő, de tudatosan egyszerű megvalósítás. Ez a fejezet felsorolja, mit nem tud, mi ennek a hatása, és hogyan lehetne javítani. A tételek a súlyuk szerinti sorrendben szerepelnek.
+Az alkalmazás egy működő, de tudatosan egyszerű megvalósítás. Ez a fejezet felsorolja, mit nem tud, mi ennek a hatása, és hogyan lehetne javítani. A tételek a súlyuk szerinti sorrendben szerepelnek. A fejezet végén külön szerepel a két korlát, amelyet a fejlesztés során azonosítottunk és meg is oldottunk.
 
 ## Biztonsági korlátok
 
 ### 1. Nincs forward secrecy és post-compromise security
 
-**Mi a helyzet:** az identitáskulcs tartós, ezért egy beszélgetőpár minden üzenetéhez **ugyanaz a közös kulcs** tartozik.
+**Mi a helyzet:** az identitáskulcs tartós, ezért egy beszélgetőpár kulcsai a kulcsok cseréjéig állandóak.
 
 **Hatás:** ha valaki egyszer megszerzi egy fél privát kulcsát, **visszamenőleg minden** rögzített üzenetet visszafejthet, és a jövőbelieket is.
 
 **Javítás:** a kulcsok folyamatos forgatása, a Signal **Double Ratchet** protokollja szerint, ephemeral kulcsokkal és kulcsleszármaztatási lánccal. Ez a legfontosabb továbbfejlesztési irány, és egy önálló fejezetet is megérdemel a szakdolgozatban.
 
-### 2. Üzenetek újrajátszása és visszatükrözése
-
-**Mi a helyzet:** a két irány ugyanazt a kulcsot használja, és az üzenet hitelesített adata csak a tartalom, nem a feladó, a címzett vagy egy sorszám.
-
-**Hatás:** egy rosszindulatú szerver
-- **újrajátszhat** egy régi üzenetet,
-- **átrendezheti** vagy **eldobhatja** az üzeneteket,
-- a feladó saját üzenetét **visszaküldheti neki**, mintha a partnere írta volna (mivel ugyanaz a kulcs, a visszafejtés sikerül).
-
-**Javítás:** a feladó és a címzett nevét a hitelesített kiegészítő adatba (**AAD**) tenni, és üzenetenként növekvő sorszámot használni, amelyet a fogadó ellenőriz.
-
-### 3. Nincs HKDF a kulcsleszármaztatásban
-
-**Mi a helyzet:** a közös ECDH titok közvetlenül lesz AES kulccsá.
-
-**Hatás:** nem veszélyezteti a jelenlegi működést, de a bevett gyakorlat szerint a nyers titkot egy kulcsleszármaztató függvényen (**HKDF**) kell átvezetni, ami a két fél azonosítóit és egy kontextus-címkét is felhasználhat.
-
-**Javítás:** HKDF-SHA256 lépés a `deriveSharedKey`-ben, külön kulcs minden irányhoz.
-
-### 4. A kliens kódját a szerver szolgálja ki
+### 2. A kliens kódját a szerver szolgálja ki
 
 **Mi a helyzet:** egy rosszindulatú szerver olyan JavaScriptet küldhet, amely kiszivárogtatja az üzeneteket.
 
@@ -39,7 +20,7 @@ Az alkalmazás egy működő, de tudatosan egyszerű megvalósítás. Ez a fejez
 
 **Javítás:** telepített kliens (asztali vagy mobilalkalmazás), böngészőbővítmény, vagy ellenőrizhető, aláírt kód.
 
-### 5. A helyi előzmény titkosítatlan
+### 3. A helyi előzmény titkosítatlan
 
 **Mi a helyzet:** az IndexedDB-ben a visszafejtett szöveg van.
 
@@ -47,7 +28,7 @@ Az alkalmazás egy működő, de tudatosan egyszerű megvalósítás. Ez a fejez
 
 **Javítás:** az előzmény titkosítása egy, a jelszóból levezetett kulccsal (pl. PBKDF2 vagy scrypt/Argon2 és AES-GCM). Ehhez a kulcsot a belépéskor kell létrehozni, és nem szabad tárolni.
 
-### 6. Nincs HTTPS
+### 4. Nincs HTTPS
 
 **Mi a helyzet:** a fejlesztői szerver sima HTTP-n és WS-en fut.
 
@@ -55,17 +36,26 @@ Az alkalmazás egy működő, de tudatosan egyszerű megvalósítás. Ez a fejez
 
 **Javítás:** TLS (HTTPS és WSS), például egy fordított proxy mögött. Éles használathoz kötelező. A WebCrypto amúgy is csak biztonságos környezetben (`https` vagy `localhost`) érhető el.
 
-### 7. Metaadat
+### 5. Metaadat
 
 **Mi a helyzet:** a szerver látja, ki kinek ír és mikor, valamint az üzenetek hozzávetőleges méretét.
 
 **Javítás:** üzenetek kitöltése (padding) rögzített méretre; a kapcsolati minta elrejtése (pl. sealed sender, mix hálózat) jóval összetettebb.
 
-### 8. Védekezés a találgatás és a túlterhelés ellen
+### 6. Védekezés a találgatás és a túlterhelés ellen
 
 **Mi a helyzet:** a belépési korlát csak kapcsolatonként érvényes, és egy felhasználó megtöltheti másét offline üzenetsorát.
 
 **Javítás:** fiókonkénti és IP-cím alapú korlátozás, zárolás időablakkal, az üzenetsor korlátozása feladónként, a régi üzenetek lejárata.
+
+### 7. Az újrajátszás elleni védelem részleges
+
+**Mi a helyzet:** a sorszámok miatt az újrajátszás és a visszatükrözés észrevehető (lásd lent), de:
+- a szerver az üzeneteket továbbra is **eldobhatja vagy késleltetheti**, ezt a kliens csak a sorszámugrásból látja, a hiányzó üzenet nem áll helyre,
+- az **átrendezett** üzenet késve érkező tagját a kliens újrajátszásnak veszi és eldobja,
+- a számlálók a helyi tárolóban vannak: ha valaki csak azokat törli (az identitáskulcsot nem), a fogadó oldalon az új üzenetek ismétlésként eldobásra kerülhetnek, amíg a sorszám a régi értéket el nem éri.
+
+**Javítás:** kézbesítési visszaigazolások és újraküldés, fogadó oldali ablak az átrendezett üzenetekhez, a számlálók tárolása a titkosított előzménnyel együtt.
 
 ## Funkcionális korlátok
 
@@ -81,11 +71,35 @@ Az alkalmazás egy működő, de tudatosan egyszerű megvalósítás. Ez a fejez
 | **Adatbázis** | a fiókok és az üzenetsor JSON fájlban vannak, nincs egyidejű elérés kezelése, nincs lejárat | adatbázis (pl. SQLite) |
 | **Üzenetek törlése a másik oldalon** | az előzmény törlése csak a saját böngészőre vonatkozik | törlési kérés a partnernek |
 
+## Megoldott korlátok
+
+A dokumentáció írása közben két hiányosságot azonosítottunk, amelyeket utána a kódban is javítottunk.
+
+### Üzenetek visszatükrözése és újrajátszása
+
+**A hiba:** a két irány eredetileg ugyanazt a kulcsot használta, és az üzenet hitelesített adata csak a tartalom volt. Egy rosszindulatú szerver ezért
+- a feladó saját üzenetét **visszaküldhette neki**, mintha a partnere írta volna (a visszafejtés sikerült volna),
+- egy régi üzenetet **újrajátszhatott**.
+
+**A javítás:**
+- a közös titokból **irányonként külön kulcs** készül (HKDF), így a feladó saját kulcsával titkosított üzenet a fogadó irányú kulccsal nem fejthető vissza,
+- az üzenet titkosított része **sorszámot** tartalmaz, a fogadó csak a növekvő sorszámot fogadja el, az ismétlést eldobja, a kiesést jelzi.
+
+**Ellenőrzés:** a szerver `DEBUG_TAMPER=replay` és `DEBUG_TAMPER=reflect` kapcsolójával a rosszindulatú viselkedés szimulálható. Az újrajátszott üzenet a fogadónál egyszer jelenik meg és rendszerüzenet jelzi az ismétlést, a visszatükrözött üzenet a feladónál visszafejtési hibát ad. A javítás előtt a visszatükrözött üzenet a partner szavaként jelent volna meg.
+
+### Nincs HKDF a kulcsleszármaztatásban
+
+**A hiba:** a nyers ECDH titkot közvetlenül használtuk AES kulcsként.
+
+**A javítás:** a titok egy **HKDF-SHA256** lépésen megy át, amelynek kontextusában a protokoll verziója, a két publikus kulcs és az irány szerepel.
+
+Megjegyzés: a feladó és a címzett azonosítója a kulcsleszármaztatásba van kötve, nem az AES-GCM kiegészítő adatába (AAD). A hatás azonos, de az AAD használata a bevettebb megoldás lenne.
+
 ## Javasolt továbbfejlesztési sorrend
 
 1. HTTPS/WSS beállítása.
-2. AAD és sorszámok az újrajátszás és a visszatükrözés ellen, HKDF.
-3. A helyi előzmény titkosítása.
-4. Védekezés a találgatás és a túlterhelés ellen.
+2. A helyi előzmény titkosítása.
+3. Védekezés a találgatás és a túlterhelés ellen.
+4. Kézbesítési visszaigazolások és újraküldés (az újrajátszás-védelem teljessé tétele).
 5. Double Ratchet a forward secrecy-hez.
 6. Csoportos chat.

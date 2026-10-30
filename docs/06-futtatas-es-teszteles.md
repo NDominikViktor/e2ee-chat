@@ -23,6 +23,7 @@ A szerver ezt írja ki: `Szerver fut: http://localhost:3000 (N fiók betöltve)`
 |---|---|
 | `PORT` | a szerver portja (alapértelmezett: `3000`) |
 | `DEBUG_RELAY=1` | a szerver kiírja a konzolra, milyen üzenetet lát (tesztelési célra: így igazolható, hogy csak titkosított adat halad át rajta) |
+| `DEBUG_TAMPER=replay` vagy `reflect` | csak teszteléshez: a szerver rosszindulatú viselkedést szimulál (az üzenetet megismétli, illetve visszaküldi a feladónak) |
 
 Windows parancssorban (a `1` és a `&&` között ne legyen szóköz):
 
@@ -63,6 +64,8 @@ Két fiókhoz nyiss két böngészőablakot (vagy egy normál és egy inkognitó
 | 10 | A partner identitásának törlése (F12 → Application → IndexedDB → `identities`), majd újbóli belépése | a másik oldalon **⚠️ kulcsváltozás-figyelmeztetés** jelenik meg, a küldés tiltott; elfogadás után a beszélgetés újra működik |
 | 11 | „Előzmények törlése” gomb | a beszélgetés kiürül (csak a saját oldalon, a partneré nem változik) |
 | 12 | A szerver indítása `DEBUG_RELAY=1` kapcsolóval, majd üzenetküldés | a szerver konzolján csak `to`, `iv` és `ciphertext` látszik, az üzenet szövege nem |
+| 13 | A szerver indítása `DEBUG_TAMPER=replay` kapcsolóval (Windows: `set DEBUG_TAMPER=replay&& npm start`), majd üzenetküldés | a fogadónál az üzenet egyszer jelenik meg, alatta rendszerüzenet az újrajátszás gyanújáról |
+| 14 | A szerver indítása `DEBUG_TAMPER=reflect` kapcsolóval, majd üzenetküldés | a feladónál a saját üzenete alatt megjelenik: „Egy üzenetet nem sikerült visszafejteni.” |
 
 ## Képernyőképek a dokumentációhoz
 
@@ -71,7 +74,8 @@ A dolgozathoz jól használható bizonyítékok:
 - a **szerver konzolja** `DEBUG_RELAY=1` mellett (7. és 12. teszt): a szerver csak titkosított adatot lát,
 - a **`data/queue.json`** tartalma (7. teszt),
 - a **kulcsváltozás-figyelmeztetés** (10. teszt),
-- a beszélgetés tetején lévő **ujjlenyomat** mindkét oldalon (4. teszt).
+- a beszélgetés tetején lévő **ujjlenyomat** mindkét oldalon (4. teszt),
+- az **újrajátszás és a visszatükrözés** észlelése (13. és 14. teszt).
 
 ## Gyakori hibák
 
@@ -82,3 +86,4 @@ A dolgozathoz jól használható bizonyítékok:
 | A módosítás nem látszik a böngészőben | kemény frissítés: Ctrl+Shift+R |
 | `crypto.subtle` nem definiált | az oldal nem `localhost`-on vagy HTTPS-en fut |
 | A beszélgetés „Nincs kulcs” státuszú | a partner még nem lépett be a mostani verzióval, ezért nincs feltöltött publikus kulcsa |
+| A régi `queue.json` üzenetei nem fejthetők vissza | a kulcsséma megváltozott (irányonkénti kulcsok); töröld a `data/queue.json` fájlt |

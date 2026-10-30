@@ -49,7 +49,7 @@ Ha a partner kulcsa megváltozik, a kliens:
 
 A változás magától, élőben is észrevehető: a címtár minden frissítésénél a kliens újraellenőrzi a megnyitott beszélgetések partnerkulcsait.
 
-A kulcs változásának ártalmatlan oka lehet (új böngésző, törölt böngészőadat), de jelezhet támadást is. Erről a program nem tud dönteni, ezért a döntést a felhasználóra bízza.
+A kulcs változásának ártalmatlan oka lehet (új böngésző, törölt böngészőadat), de jelezhet támadást is. Erről a program nem tud dönteni, ezért a döntést a felhasználóra bízza. Az új kulcs elfogadása után a beszélgetés üzenetszámlálói nulláról indulnak, mert azok a kulcspárhoz kötöttek.
 
 ## Az ujjlenyomat ellenőrzése
 

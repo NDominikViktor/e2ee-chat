@@ -7,14 +7,15 @@ Az alkalmazás kriptográfiai műveleteit a `client/crypto.js` modul végzi, kiz
 | Feladat | Megoldás | Paraméterek |
 |---|---|---|
 | Kulcscsere | ECDH | P-256 görbe |
-| Üzenettitkosítás | AES-GCM | 256 bites kulcs, 96 bites IV, 128 bites hitelesítő címke |
+| Kulcsleszármaztatás | HKDF-SHA256 | irányonként külön AES kulcs, a kontextusban a két publikus kulcs és az irány |
+| Üzenettitkosítás | AES-GCM | 256 bites kulcsok (irányonként külön), 96 bites IV, 128 bites hitelesítő címke |
 | Véletlenszám | `crypto.getRandomValues` | a böngésző kriptográfiai véletlengenerátora |
 | Ujjlenyomat | SHA-256 | a két publikus kulcsból, 80 bitre csonkolva |
 | Jelszótárolás (szerver) | scrypt | 16 bájtos só, 64 bájtos hash, Node alapértelmezett költségparaméterekkel |
 
 ## Kulcspár és kulcscsere
 
-Minden fiók egy **ECDH kulcspárt** használ (P-256). A privát kulcs `extractable: false` jelzővel jön létre, ezért a JavaScript kód a bájtjait nem tudja kiolvasni. A böngésző ettől függetlenül el tudja tárolni az IndexedDB-ben (a nem exportálható `CryptoKey` objektum közvetlenül menthető), így a kulcs megmarad az oldal frissítése után is.
+Minden fiók egy **ECDH kulcspárt** használ (P-256). A privát kulcs `extractable: false` jelzővel jön létre, és csak bitek levezetésére használható (`deriveBits`), ezért a JavaScript kód a bájtjait nem tudja kiolvasni. A böngésző ettől függetlenül el tudja tárolni az IndexedDB-ben (a nem exportálható `CryptoKey` objektum közvetlenül menthető), így a kulcs megmarad az oldal frissítése után is.
 
 A publikus kulcs JWK formában exportálható, és a szerver címtárán keresztül jut el a partnerhez.
 
@@ -25,22 +26,43 @@ A: ECDH(A privát kulcsa, B publikus kulcsa)  =  titok
 B: ECDH(B privát kulcsa, A publikus kulcsa)  =  titok
 ```
 
-A közös titok a WebCrypto `deriveKey` műveletével közvetlenül egy **AES-GCM 256 bites kulccsá** alakul. A kulcs szintén nem exportálható. A kulcs sosem megy át a hálózaton, csak a két publikus kulcs.
+A közös titkot a kliens a `deriveBits` művelettel kapja meg (256 bit), de **nem használja közvetlenül kulcsként**. Egy **HKDF-SHA256** lépésen vezeti át, amely két, egymástól független AES-GCM kulcsot állít elő, **irányonként egyet**:
 
-Mivel a kulcsok tartósak, egy adott beszélgetőpár minden üzenetre ugyanazt a közös kulcsot használja.
+- **A → B kulcs:** a HKDF `info` mezője `e2ee-chat/v2|A>B`. A titkosításra használja, B visszafejtésre.
+- **B → A kulcs:** a HKDF `info` mezője `e2ee-chat/v2|B>A`. B titkosításra használja, A visszafejtésre.
+
+Itt A és B a két fél publikus kulcsának `x.y` sztringje, az `e2ee-chat/v2` pedig a protokoll verziócímkéje. A kulcs így a két fél azonosságához és az irányhoz is kötött. A levezetett kulcsok nem exportálhatók, és a hálózaton csak a két publikus kulcs halad át. A HKDF sója rögzített nulla érték (az RFC 5869 szerint elhagyható), a kontextust az `info` mező adja.
+
+Mivel az identitáskulcsok tartósak, egy beszélgetőpár kulcsai a kulcsok cseréjéig állandóak (nincs forward secrecy, lásd [Korlátok](05-korlatok.md)).
 
 ## Üzenet titkosítása
 
 Küldéskor:
 
-1. A tartalom egy JSON objektum: `{"text": "..."}`.
+1. A tartalom egy JSON objektum: `{"text": "...", "n": 7}`, ahol `n` az üzenet **sorszáma** az adott irányban (1-től növekvő). A sorszám a titkosított részben utazik, így a szerver nem látja és nem tudja átírni.
 2. Az üzenethez a kliens **új, véletlen 12 bájtos IV-t** generál.
-3. Az AES-GCM titkosítja és hitelesíti a tartalmat. A kimenet a titkosított szöveg a hitelesítő címkével együtt.
-4. Az `iv` és a `ciphertext` base64 kódolással, JSON-ban megy a szerverre.
+3. Az AES-GCM a **küldő irányú kulccsal** titkosítja és hitelesíti a tartalmat. A kimenet a titkosított szöveg a hitelesítő címkével együtt.
+4. Az `iv` és a `ciphertext` base64 kódolással, JSON-ban megy a szerverre. A számlálót a kliens a küldés **előtt** menti, így egy sorszám sosem használódik kétszer.
 
-Fogadáskor a kliens a partnerhez tartozó közös kulccsal visszafejt. Az AES-GCM **hitelesít is**: ha az üzenetet bárki módosította (vagy rossz a kulcs), a visszafejtés `OperationError` hibával meghiúsul, és a kliens ezt jelzi a felhasználónak ahelyett, hogy hibás tartalmat mutatna.
+Fogadáskor a kliens a **fogadó irányú kulccsal** fejt vissza. Az AES-GCM **hitelesít is**: ha az üzenetet bárki módosította (vagy rossz a kulcs), a visszafejtés `OperationError` hibával meghiúsul, és a kliens ezt jelzi a felhasználónak ahelyett, hogy hibás tartalmat mutatna. Ezután a sorszám ellenőrzése következik:
 
-A feladó nevét nem a titkosított tartalom hordozza, hanem a `from` mező, amit a szerver a hitelesített munkamenetből tölt ki.
+- ha `n` **nem nagyobb** a legutóbb elfogadottnál, az üzenet ismétlés (újrajátszás gyanúja), a kliens eldobja és jelzi,
+- ha `n` **nagyobb a következő várt sorszámnál**, üzenet hiányzik a sorból, a kliens ezt jelzi, az üzenetet pedig elfogadja,
+- egyébként az üzenetet elfogadja, és a számlálót frissíti.
+
+A számlálókat a kliens az IndexedDB `counters` tárolójában őrzi, kulcspáronként. Az `epoch` mező a két publikus kulcsból áll, más kulcspárnál a számlálók nulláról indulnak.
+
+A feladó nevét nem a titkosított tartalom hordozza, hanem a `from` mező, amit a szerver a hitelesített munkamenetből tölt ki. A név és az irány a **kulcsleszármaztatásba** van kötve (a HKDF `info` mezőjén át), ezért egy hamisított `from` vagy egy visszatükrözött üzenet visszafejtése sikertelen.
+
+### Mi ellen véd mi
+
+| Támadás | Védelem |
+|---|---|
+| Üzenet módosítása | AES-GCM hitelesítő címke |
+| Üzenet **visszatükrözése** a feladónak | irányonként külön kulcs, a visszafejtés hibával jár |
+| Üzenet **újrajátszása** | sorszám, az ismétlés eldobásra kerül |
+| Üzenetek **átrendezése, kiesése** | sorszámugrás, a kliens hiányt jelez |
+| Üzenetek eldobása vagy késleltetése | nem akadályozható meg (csak észrevehető a sorszámugrásból) |
 
 ### Miért új IV minden üzenethez
 
@@ -76,12 +98,14 @@ A scrypt memóriaigényes függvény, ami drágítja a találgatásos támadást
 | P-256 | minden böngésző támogatja, kiforrott, a WebCrypto szabvány része |
 | AES-GCM | hitelesített titkosítás: egyszerre ad titkosságot és sértetlenséget |
 | Nem exportálható privát kulcs | egy hibás vagy rosszindulatú kódrészlet sem tudja kiolvasni a kulcs bájtjait |
+| HKDF és irányonkénti kulcs | a nyers ECDH titkot nem használjuk közvetlenül kulcsként, a két irány külön kulcsot kap, így a visszatükrözött üzenet nem fejthető vissza |
+| Sorszám a titkosított tartalomban | az újrajátszás és az átrendezés észrevehető, a szerver pedig nem tudja hamisítani |
 | Egy modul (`crypto.js`) | a kriptográfia egy helyen van, jól átlátható |
 
 ## Ismert egyszerűsítések
 
-A megoldás tudatosan egyszerű, ezeket a [Korlátok és továbbfejlesztés](05-korlatok.md) fejezet részletezi:
+A megoldás tudatosan egyszerű, a megmaradt korlátokat a [Korlátok és továbbfejlesztés](05-korlatok.md) fejezet részletezi:
 
-- Nincs **HKDF** lépés a közös titok és az AES kulcs között.
-- A nevek és az irány nem része a hitelesített adatnak (**nincs AAD**).
 - A kulcsok tartósak, így nincs **forward secrecy**.
+- A feladó és a címzett azonosítója a kulcsleszármaztatásba van kötve, nem az AES-GCM kiegészítő adatába (AAD). A hatás azonos, de az AAD használata a bevettebb megoldás lenne.
+- A sorszámok helyi tárolóban vannak, a szerver képes üzeneteket eldobni vagy késleltetni (ezt csak észleljük, megakadályozni nem tudjuk).

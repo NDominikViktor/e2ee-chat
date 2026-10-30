@@ -38,7 +38,7 @@ flowchart LR
 | `client/index.html`, `client/style.css` | Felület: belépő képernyő, névjegyzék, beszélgetés |
 | `client/client.js` | Alkalmazáslogika: kapcsolat, címtár, beszélgetések, küldés és fogadás |
 | `client/crypto.js` | Az összes kriptográfiai művelet egy helyen (WebCrypto) |
-| `client/keystore.js` | Az IndexedDB kezelése: identitáskulcs, partnerkulcsok, előzmény |
+| `client/keystore.js` | Az IndexedDB kezelése: identitáskulcs, partnerkulcsok, előzmény, üzenetszámlálók |
 
 A `crypto.js` szándékosan külön modul: a titkosítási kód egy helyen van, jól átlátható és külön tesztelhető.
 
@@ -56,8 +56,8 @@ Amit a szerver **nem** csinál: nem fejt vissza semmit, nem tárol privát kulcs
 
 - Belépés után betölti a fiók identitáskulcsát az IndexedDB-ből (vagy újat generál), és feltölti a publikus részét a szerverre.
 - A névjegyzék a szerver címtárából épül: minden regisztrált felhasználó látszik, online és offline jelzéssel.
-- Beszélgetés megnyitásakor a partner publikus kulcsából közös kulcsot vezet le, ellenőrzi a kulcsot a korábban elmentettel (lásd [Kulcskezelés](03-kulcskezeles.md)), és betölti a helyi előzményt.
-- Küldéskor titkosít, fogadáskor visszafejt, és a szöveget elmenti az előzménybe.
+- Beszélgetés megnyitásakor a partner publikus kulcsából két, irányonkénti kulcsot vezet le, ellenőrzi a kulcsot a korábban elmentettel (lásd [Kulcskezelés](03-kulcskezeles.md)), és betölti a helyi előzményt.
+- Küldéskor sorszámot fűz az üzenethez és titkosít, fogadáskor visszafejt, ellenőrzi a sorszámot (újrajátszás és visszatükrözés ellen), és a szöveget elmenti az előzménybe.
 
 ## Kommunikációs protokoll
 
@@ -95,11 +95,11 @@ sequenceDiagram
   K->>S: publish-key (publikus kulcs)
   S-->>K: key-ok
   S-->>K: users (címtár a kulcsokkal)
-  Note over K: közös kulcs levezetése Péter publikus kulcsából
+  Note over K: kulcsok levezetése Péter publikus kulcsából (ECDH és HKDF)
   K->>S: message (to, iv, ciphertext)
   alt Péter online
     S->>P: message (from, iv, ciphertext, ts)
-    Note over P: közös kulcs levezetése, visszafejtés
+    Note over P: kulcsok levezetése, visszafejtés, sorszám ellenőrzése
   else Péter offline
     S->>S: mentés a data/queue.json fájlba
     Note over S,P: belépéskor a szerver kézbesíti az üzenetet
@@ -126,6 +126,7 @@ A fájlokat a szerver ideiglenes fájlba írva, majd átnevezéssel menti (`rena
 | `identities` | fiók neve | A saját kulcspár (nem exportálható privát kulccsal) és a publikus JWK |
 | `peers` | `saját név\|partner neve` | A partner első alkalommal látott publikus kulcsa (`x`, `y`) |
 | `messages` | automatikus `id`, index: `conv` | Visszafejtett üzenetek: `conv`, `kind`, `text`, `ts` |
+| `counters` | `saját név\|partner neve` | Az üzenetek sorszámlálói: `epoch`, `sent`, `received` |
 
 ## Technológiák
 

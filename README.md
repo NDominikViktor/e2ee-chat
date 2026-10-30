@@ -11,6 +11,7 @@ A szerver csak titkosított adatot lát, a titkosítás és a visszafejtés a b�
 - Tartós identitáskulcs böngészőnként, nem exportálható privát kulccsal
 - Szerveri publikus kulcs-címtár: minden regisztrált felhasználó látszik, online és offline jelzéssel
 - ECDH (P-256) kulcscsere és AES-256-GCM titkosítás (WebCrypto API)
+- HKDF-fel levezetett, irányonként külön kulcsok és üzenetsorszámok az újrajátszás és a visszatükrözés ellen
 - Kulcs-ujjlenyomat és kulcsváltozás-figyelmeztetés (trust on first use)
 - Titkosított offline üzenetsor a szerveren
 - Helyi üzenet-előzmény az IndexedDB-ben
