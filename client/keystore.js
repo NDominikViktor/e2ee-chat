@@ -10,6 +10,7 @@ const DB_VERSION = 3;
 const IDENTITIES = 'identities';
 const PEERS = 'peers';
 const MESSAGES = 'messages';
+const COUNTERS = 'counters';
 
 function openDb() {
   return new Promise((resolve, reject) => {
@@ -22,6 +23,7 @@ function openDb() {
         const store = db.createObjectStore(MESSAGES, { keyPath: 'id', autoIncrement: true });
         store.createIndex('conv', 'conv'); // egy beszélgetés üzeneteinek gyors lekérése
       }
+      if (!db.objectStoreNames.contains(COUNTERS)) db.createObjectStore(COUNTERS);
     };
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error);
@@ -101,4 +103,16 @@ export function clearMessages(me, peer) {
     };
     return request;
   });
+}
+
+// --- Üzenetszámlálók (újrajátszás elleni védelem) ---
+// Értéke: { epoch, sent, received }. Az epoch a két publikus kulcsból áll,
+// más kulcspárhoz új, nulláról induló számlálók tartoznak.
+
+export function loadCounters(me, peer) {
+  return withStore(COUNTERS, 'readonly', (store) => store.get(pairId(me, peer)));
+}
+
+export function saveCounters(me, peer, counters) {
+  return withStore(COUNTERS, 'readwrite', (store) => store.put({ ...counters }, pairId(me, peer)));
 }

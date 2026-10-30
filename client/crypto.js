@@ -6,6 +6,7 @@
 const ECDH_PARAMS = {name: 'ECDH', namedCurve: 'P-256'};
 const AES_PARAMS = {name: 'AES-GCM', length: 256};
 const IV_LENGTH = 12; // bájt, ez az AES-GCM ajánlott IV-hossza
+const KDF_CONTEXT = 'e2ee-chat/v2'; // a kulcsleszármaztatás címkéje, egyben a protokoll verziója
 
 // --- Base64 segédfüggvények (a bájtokat így tudjuk JSON-ban küldeni) ---
 
@@ -26,8 +27,8 @@ function fromBase64(str){
 
 //Új ECDH kulcspárt generál. A privát kulcs nem exportálható (extractable: false),
 // a publikus kulcs viszont mindig exportálható.
-export async function generateKeyPair(){
-    return crypto.subtle.generateKey(ECDH_PARAMS, false, ['deriveKey']);
+export async function generateKeyPair() {
+    return crypto.subtle.generateKey(ECDH_PARAMS, false, ['deriveBits']);
 }
 
 // Publikus kulcs exportálása JWK formában (sima JSON objektum, küldhető a hálózaton).
@@ -40,16 +41,41 @@ export async function importPublicKey(jwk){
     return crypto.subtle.importKey('jwk', jwk, ECDH_PARAMS, true, []);
 }
 
-// A saját privát és a másik fél publikus kulcsából közös AES kulcsot vezet le.
-// Mindkét oldal ugyanazt a kulcsot kapja, a kulcs maga sosem megy át a hálózaton.
-export async function deriveSharedKey(privateKey, peerPublicKey){
-    return crypto.subtle.deriveKey(
-        {name: 'ECDH', public:peerPublicKey},
-        privateKey,
-        AES_PARAMS,
-        false,
-        ['encrypt', 'decrypt']
+// A saját privát és a másik fél publikus kulcsából két AES kulcsot vezet le, irányonként
+// egyet. Az ECDH közös titkot nem használjuk közvetlenül kulcsként, hanem HKDF-SHA256-on
+// vezetjük át, a kontextusba a két publikus kulcs és az irány is bekerül.
+// Így a feladó és a címzett kulcsa különbözik: egy visszatükrözött üzenet visszafejtése hibával jár.
+export async function deriveSessionKeys(privateKey, peerPublicKey, myJwk, peerJwk) {
+  const secret = await crypto.subtle.deriveBits(
+    { name: 'ECDH', public: peerPublicKey },
+    privateKey,
+    256
+  );
+  const hkdfKey = await crypto.subtle.importKey('raw', secret, 'HKDF', false, ['deriveKey']);
+
+  const mine = `${myJwk.x}.${myJwk.y}`;
+  const theirs = `${peerJwk.x}.${peerJwk.y}`;
+
+  const derive = (from, to, usage) =>
+    crypto.subtle.deriveKey(
+      {
+        name: 'HKDF',
+        hash: 'SHA-256',
+        salt: new Uint8Array(32), // rögzített nulla só (az RFC 5869 szerint elhagyható), a kontextust az info adja
+        info: new TextEncoder().encode(`${KDF_CONTEXT}|${from}>${to}`),
+      },
+      hkdfKey,
+      AES_PARAMS,
+      false,
+      [usage]
     );
+
+  // A küldő kulcsa megegyezik a fogadó oldalán levezetett fogadó kulccsal, és fordítva
+  const [sendKey, receiveKey] = await Promise.all([
+    derive(mine, theirs, 'encrypt'),
+    derive(theirs, mine, 'decrypt'),
+  ]);
+  return { sendKey, receiveKey };
 }
 
 // --- Titkosítás és visszafejtés ---

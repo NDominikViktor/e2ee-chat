@@ -32,8 +32,8 @@
     "publicKey": {
       "kty": "EC",
       "crv": "P-256",
-      "x": "CspsBT4msHfh6AdndFEQpyGzv4ggk6f4JwDeQ05yikE",
-      "y": "_QsNZ6Dn-q94mn1l5K7D8DKILVlkFt-1ibC0VF1qhbI"
+      "x": "DzpK5vRqUt8v2IeyUEwut2fkK8A6zPeLl6jydZh6FLY",
+      "y": "2-yE_BEWf4kxkk-37pvRL8Po5Vy0FHE4fdPa-Gm59ok"
     }
   },
   {
@@ -43,8 +43,8 @@
     "publicKey": {
       "kty": "EC",
       "crv": "P-256",
-      "x": "zoICT_jLiPj0Jci75T7b9RHzeGHZwaKGS7aisNa8hZ8",
-      "y": "zGhxT854ZLZ7XtRazytj3PglxN3_dhSZ4xynJmQfExI"
+      "x": "L9y-h-NWixoR8s8eQ4SQ2bT9nkDD0fWQdmfxWAGuauI",
+      "y": "OMgl7xRoR7xr--Zc5GqsxVseTAxWTShBt1-0jq-GeZU"
     }
   }
 ]

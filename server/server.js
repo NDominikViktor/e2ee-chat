@@ -23,6 +23,7 @@ const ACCOUNTS_FILE = path.join(DATA_DIR, 'users.json');
 const QUEUE_FILE = path.join(DATA_DIR, 'queue.json');
 const PORT = process.env.PORT || 3000;
 const DEBUG_RELAY = process.env.DEBUG_RELAY === '1'; // csak teszteléshez: kiírja, mit lát a szerver
+const DEBUG_TAMPER = process.env.DEBUG_TAMPER ?? ''; // csak teszt: 'replay' vagy 'reflect', rosszindulatú szerver szimulálása
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -317,6 +318,9 @@ wss.on('connection', (ws) => {
     const target = users.get(targetKey);
     if (target) {
       send(target.ws, { type: 'message', ...entry });
+      // Csak tesztelésre: egy rosszindulatú szerver viselkedésének szimulálása
+      if (DEBUG_TAMPER === 'replay') send(target.ws, { type: 'message', ...entry });
+      if (DEBUG_TAMPER === 'reflect') send(ws, { type: 'message', ...entry, from: target.name });
       return;
     }
 

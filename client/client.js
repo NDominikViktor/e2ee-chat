@@ -5,15 +5,8 @@
 // A szerver csak a címzettet látja, az üzenet tartalmát (iv + ciphertext) nem.
 
 import {
-  generateKeyPair,
-  exportPublicKey,
-  importPublicKey,
-  deriveSharedKey,
-  encrypt,
-  decrypt,
-  fingerprint,
-} from './crypto.js';
-import { loadIdentity, saveIdentity, loadPeerKey, savePeerKey, addMessage, loadMessages, clearMessages } from './keystore.js';
+  generateKeyPair,exportPublicKey,importPublicKey,deriveSessionKeys,encrypt,decrypt,fingerprint,} from './crypto.js';
+import {loadIdentity,saveIdentity,loadPeerKey,savePeerKey,addMessage,loadMessages,clearMessages,loadCounters,saveCounters,} from './keystore.js';
 
 const loginScreen = document.getElementById('login');
 const loginForm = document.getElementById('login-form');
@@ -73,6 +66,8 @@ function getConversation(name) {
       unread: 0,
       work: null,    // a kulcsfeldolgozás sorba állítására
       historyPromise: null, // az előzmény betöltése (egyszer fut le beszélgetésenként)
+      counters: null,                    // { epoch, sent, received }, az üzenetszámlálók
+      sendChain: Promise.resolve(),      // a küldések sorba állítására
     });
   }
   return conversations.get(key);
@@ -121,7 +116,13 @@ function keyIdOf(jwk) {
 async function loadOrCreateIdentity(name) {
   try {
     const stored = await loadIdentity(name);
-    if (stored?.keyPair && stored?.publicJwk) return stored;
+    if (
+      stored?.keyPair &&
+      stored?.publicJwk &&
+      stored.keyPair.privateKey.usages.includes('deriveBits') // a régi (v1) kulcsokat újragenerálja
+    ) {
+      return stored;
+    }
   } catch (err) {
     console.warn('Az identitáskulcs betöltése nem sikerült:', err);
   }
@@ -315,13 +316,29 @@ function renderChat() {
 
 // --- Partner kulcsa (címtár + trust on first use) ---
 
-// A partner kulcsából közös kulcsot és ujjlenyomatot készít, a beszélgetés biztonságossá válik.
+// A partner kulcsából irányonkénti kulcsokat és ujjlenyomatot készít, a beszélgetés biztonságossá válik.
 async function establish(conv, jwk) {
   const peerKey = await importPublicKey(jwk);
-  conv.sharedKey = await deriveSharedKey(keyPair.privateKey, peerKey);
+  conv.sharedKey = await deriveSessionKeys(keyPair.privateKey, peerKey, myPublicJwk, jwk);
   conv.fingerprint = await fingerprint(myPublicJwk, jwk);
   conv.keyId = keyIdOf(jwk);
   conv.pending = null;
+
+  // A számlálók a kulcspárhoz tartoznak: más kulcsnál nulláról indulnak
+  const epoch = `${keyIdOf(myPublicJwk)}|${keyIdOf(jwk)}`;
+  let stored = null;
+  try {
+    stored = (await loadCounters(myName, conv.name)) ?? null;
+  } catch (err) {
+    console.warn('A számlálók betöltése nem sikerült:', err);
+  }
+  conv.counters = stored?.epoch === epoch ? { ...stored } : { epoch, sent: 0, received: 0 };
+}
+
+function persistCounters(conv) {
+  saveCounters(myName, conv.name, conv.counters).catch((err) =>
+    console.warn('A számlálók mentése nem sikerült:', err)
+  );
 }
 
 // Megnézi a címtárban a partner kulcsát, és összeveti a korábban elmentettel.
@@ -427,36 +444,56 @@ async function selectPeer(name) {
 async function handleEncryptedMessage({ from, iv, ciphertext, ts }) {
   const conv = getConversation(String(from));
   await ensurePeerKey(conv); // ha még nem beszéltünk, a kulcsot a címtárból vesszük
-  await loadHistory(conv); // az előzmény előbb töltődjön be, mint az új üzenet mentése
+  await loadHistory(conv);   // az előzmény előbb töltődjön be, mint az új üzenet mentése
 
   const time = typeof ts === 'number' ? ts : Date.now();
+  const entries = [];
 
-  let entry;
   if (!conv.sharedKey) {
-    entry = {
+    entries.push({
       kind: 'system',
       text: 'Üzenet érkezett, de nem fejthető vissza (a partner kulcsa nem megbízható vagy hiányzik).',
-    };
+    });
   } else {
     try {
-      const plaintext = await decrypt(conv.sharedKey, { iv, ciphertext });
-      const { text } = JSON.parse(plaintext);
-      entry = { kind: 'peer', text: String(text), ts: time };
+      // A fogadó kulccsal próbálunk visszafejteni: a feladó üzenete ezzel a kulccsal van titkosítva,
+      // a visszatükrözött (a saját küldő kulcsunkkal titkosított) üzenet viszont hibát ad.
+      const plaintext = await decrypt(conv.sharedKey.receiveKey, { iv, ciphertext });
+      const { text, n } = JSON.parse(plaintext);
+      if (!Number.isSafeInteger(n) || n < 1) throw new Error('Érvénytelen sorszám');
+
+      if (n <= conv.counters.received) {
+        entries.push({
+          kind: 'system',
+          text: 'Egy korábbi üzenet ismételten megérkezett (újrajátszás gyanúja), az üzenetet eldobtuk.',
+        });
+      } else {
+        if (n > conv.counters.received + 1) {
+          entries.push({
+            kind: 'system',
+            text: 'Egy vagy több üzenet hiányzik a sorból (elveszhettek vagy a szerver eldobta őket).',
+          });
+        }
+        conv.counters.received = n;
+        persistCounters(conv);
+        entries.push({ kind: 'peer', text: String(text), ts: time });
+      }
     } catch {
-      entry = { kind: 'system', text: 'Egy üzenetet nem sikerült visszafejteni.' };
+      entries.push({ kind: 'system', text: 'Egy üzenetet nem sikerült visszafejteni.' });
     }
   }
 
-  conv.messages.push(entry);
-  persist(conv, entry);
-  if (activeKey === conv.name.toLowerCase()) {
-    appendMessage(conv, entry);
-  } else {
+  const active = activeKey === conv.name.toLowerCase();
+  for (const entry of entries) {
+    conv.messages.push(entry);
+    persist(conv, entry);
+    if (active) appendMessage(conv, entry);
+  }
+  if (!active) {
     conv.unread += 1;
     renderContacts();
   }
 }
-
 // --- Címtár frissítése ---
 
 async function handleUsers(list) {
@@ -590,20 +627,32 @@ form.addEventListener('submit', async (event) => {
   event.preventDefault();
   const conv = activeConversation();
   if (!conv?.sharedKey) return;
-  await loadHistory(conv);
 
   const text = textInput.value.trim();
   if (!text) return;
 
-  const payload = await encrypt(conv.sharedKey, JSON.stringify({ text }));
-  sendJson({ type: 'message', to: conv.name, ...payload });
-
-  const entry = { kind: 'own', text, ts: Date.now() };
-  conv.messages.push(entry);
-  persist(conv, entry);
-  appendMessage(conv, entry); // a saját üzenetet közvetlenül mutatjuk
   textInput.value = '';
   textInput.focus();
+
+  // A küldéseket beszélgetésenként sorba állítjuk, így a sorszámok sorrendje
+  // megegyezik az elküldés sorrendjével (a fogadó csak növekvő sorszámot fogad el).
+  conv.sendChain = conv.sendChain
+    .then(async () => {
+      await loadHistory(conv);
+      if (!conv.sharedKey) return; // közben megváltozott a partner kulcsa
+
+      const n = conv.counters.sent + 1;
+      const payload = await encrypt(conv.sharedKey.sendKey, JSON.stringify({ text, n }));
+      conv.counters.sent = n;
+      persistCounters(conv); // előbb mentjük, mint hogy elküldjük, így egy sorszám sosem használódik kétszer
+      sendJson({ type: 'message', to: conv.name, ...payload });
+
+      const entry = { kind: 'own', text, ts: Date.now() };
+      conv.messages.push(entry);
+      persist(conv, entry);
+      if (activeKey === conv.name.toLowerCase()) appendMessage(conv, entry);
+    })
+    .catch((err) => console.warn('A küldés nem sikerült:', err));
 });
 
 // --- Indulás ---
