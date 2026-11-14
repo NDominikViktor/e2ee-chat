@@ -133,14 +133,41 @@ function sanitizePublicKey(jwk) {
 }
 
 // --- HTTP: a kliens fájlok kiszolgálása ---
+
+// Biztonsági fejlécek minden válaszhoz. A szigorú CSP csak a saját forrásból engedi a scriptet
+// és a stílust, tiltja az inline scriptet és az eval-t, és a kapcsolatot is a saját szerverre korlátozza.
+function securityHeaders(req) {
+  const host = req.headers.host ?? '';
+  // A WebSocket címét kifejezetten felvesszük (egyes böngészők a 'self'-et nem terjesztik ki ws:/wss: sémára)
+  const wsOrigins = /^[\w.:[\]-]+$/.test(host) ? ` ws://${host} wss://${host}` : '';
+  return {
+    'Content-Security-Policy': [
+      "default-src 'none'",
+      "script-src 'self'",
+      "style-src 'self'",
+      "img-src 'self' data:",
+      `connect-src 'self'${wsOrigins}`,
+      "base-uri 'none'",
+      "form-action 'self'",
+      "frame-ancestors 'none'",
+    ].join('; '),
+    'X-Content-Type-Options': 'nosniff',
+    'Referrer-Policy': 'no-referrer',
+    'X-Frame-Options': 'DENY',
+    'Cross-Origin-Opener-Policy': 'same-origin',
+    'Cross-Origin-Resource-Policy': 'same-origin',
+  };
+}
+
 const server = http.createServer(async (req, res) => {
+  const headers = securityHeaders(req);
   const urlPath = new URL(req.url, 'http://localhost').pathname;
   const requested = urlPath === '/' ? '/index.html' : urlPath;
   const filePath = path.resolve(CLIENT_DIR, '.' + requested);
 
   // Védelem: ne lehessen a client/ mappán kívüli fájlt lekérni (pl. /../server.js)
   if (!filePath.startsWith(CLIENT_DIR + path.sep)) {
-    res.writeHead(403);
+    res.writeHead(403, headers);
     res.end('Forbidden');
     return;
   }
@@ -148,10 +175,10 @@ const server = http.createServer(async (req, res) => {
   try {
     const data = await readFile(filePath);
     const type = MIME_TYPES[path.extname(filePath)] ?? 'application/octet-stream';
-    res.writeHead(200, { 'Content-Type': type });
+    res.writeHead(200, { 'Content-Type': type, ...headers });
     res.end(data);
   } catch {
-    res.writeHead(404);
+    res.writeHead(404, headers);
     res.end('Not found');
   }
 });

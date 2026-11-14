@@ -15,6 +15,8 @@ A szerver csak titkosított adatot lát, a titkosítás és a visszafejtés a b�
 - Kulcs-ujjlenyomat és kulcsváltozás-figyelmeztetés (trust on first use)
 - Titkosított offline üzenetsor a szerveren
 - Helyi üzenet-előzmény az IndexedDB-ben
+- Kézbesítési visszaigazolás (✓/✓✓), „ír...” jelzés, hangjelzés és böngészőértesítés (a szöveg nélkül)
+- Szigorú Content-Security-Policy és további biztonsági fejlécek
 
 ## Gyors indítás
 

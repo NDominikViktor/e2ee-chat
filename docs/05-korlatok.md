@@ -55,7 +55,7 @@ Az alkalmazás egy működő, de tudatosan egyszerű megvalósítás. Ez a fejez
 - az **átrendezett** üzenet késve érkező tagját a kliens újrajátszásnak veszi és eldobja,
 - a számlálók a helyi tárolóban vannak: ha valaki csak azokat törli (az identitáskulcsot nem), a fogadó oldalon az új üzenetek ismétlésként eldobásra kerülhetnek, amíg a sorszám a régi értéket el nem éri.
 
-**Javítás:** kézbesítési visszaigazolások és újraküldés, fogadó oldali ablak az átrendezett üzenetekhez, a számlálók tárolása a titkosított előzménnyel együtt.
+**Részben megoldva:** a kézbesítési visszaigazolás (✓/✓✓) jelzi a feladónak, hogy az üzenet megérkezett és visszafejtésre került. **Hátra van:** automatikus újraküldés a nem visszaigazolt üzenetekre, fogadó oldali ablak az átrendezett üzenetekhez, a számlálók tárolása a titkosított előzménnyel együtt.
 
 ## Funkcionális korlátok
 
@@ -65,7 +65,9 @@ Az alkalmazás egy működő, de tudatosan egyszerű megvalósítás. Ez a fejez
 | **Kulcs-helyreállítás** | a böngészőadat törlése után a privát kulcs és az előzmény elvész | titkosított kulcs-biztonsági mentés |
 | **Csoportos chat** | csak 1:1 beszélgetés van | csoportkulcs-kezelés (Sender Keys vagy MLS protokoll) |
 | **Elveszett üzenetek kulcsváltozáskor** | a zárolt állapotban érkező üzenet nem fejthető vissza és nem kerül mentésre, elfogadás után sem áll helyre | a nyers üzenet megőrzése az elfogadásig |
-| **Kézbesítési visszaigazolás** | ha a kapcsolat kézbesítés közben szakad meg, az üzenet elveszhet; a feladó nem tudja, megérkezett-e | visszaigazolás (ack) és újraküldés |
+| **Automatikus újraküldés** | a feladó a pipákból látja, hogy egy üzenet nem érkezett meg, de a program nem küldi újra magától | újraküldés a nem visszaigazolt üzenetekre |
+| **Olvasási visszaigazolás** | nincs („látta”), mert adatvédelmi szempontból érzékenyebb, mint a kézbesítés | kapcsolható funkcióként |
+| **Képek és fájlok** | csak szöveges üzenet küldhető | titkosított feltöltés és méretkorlát |
 | **Jelszó- és fiókkezelés** | nincs jelszócsere, fiók törlése és kijelentkezési gomb | fiókkezelő felület |
 | **Munkamenetek** | a kapcsolat egyben a munkamenet, nincs munkamenet-token | token alapú munkamenet |
 | **Adatbázis** | a fiókok és az üzenetsor JSON fájlban vannak, nincs egyidejű elérés kezelése, nincs lejárat | adatbázis (pl. SQLite) |
@@ -100,6 +102,6 @@ Megjegyzés: a feladó és a címzett azonosítója a kulcsleszármaztatásba va
 1. HTTPS/WSS beállítása.
 2. A helyi előzmény titkosítása.
 3. Védekezés a találgatás és a túlterhelés ellen.
-4. Kézbesítési visszaigazolások és újraküldés (az újrajátszás-védelem teljessé tétele).
+4. Automatikus újraküldés a nem visszaigazolt üzenetekre (az újrajátszás-védelem teljessé tétele).
 5. Double Ratchet a forward secrecy-hez.
 6. Csoportos chat.

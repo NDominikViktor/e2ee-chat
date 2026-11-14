@@ -66,6 +66,12 @@ Két fiókhoz nyiss két böngészőablakot (vagy egy normál és egy inkognitó
 | 12 | A szerver indítása `DEBUG_RELAY=1` kapcsolóval, majd üzenetküldés | a szerver konzolján csak `to`, `iv` és `ciphertext` látszik, az üzenet szövege nem |
 | 13 | A szerver indítása `DEBUG_TAMPER=replay` kapcsolóval (Windows: `set DEBUG_TAMPER=replay&& npm start`), majd üzenetküldés | a fogadónál az üzenet egyszer jelenik meg, alatta rendszerüzenet az újrajátszás gyanújáról |
 | 14 | A szerver indítása `DEBUG_TAMPER=reflect` kapcsolóval, majd üzenetküldés | a feladónál a saját üzenete alatt megjelenik: „Egy üzenetet nem sikerült visszafejteni.” |
+| 15 | Üzenetküldés két online fél között | a feladó üzenete mellett ✓, rövid idő múlva ✓✓ |
+| 16 | Üzenetküldés offline partnernek, majd a partner belépése | az üzenet ✓ marad, belépés után ✓✓-ra vált; frissítés után az állapot megmarad |
+| 17 | A partner ablaka háttérben, új üzenet érkezik | hangjelzés, `(1) E2EE Chat` a fül címében, és (engedély esetén) értesítés a feladó nevével, szöveg nélkül |
+| 18 | Gépelés közben, bekapcsolt „Ír...” jelzéssel | a partnernél „NÉV ír...” jelenik meg, az üzenet elküldésekor vagy néhány másodperc után eltűnik; kikapcsolva nem jelenik meg |
+| 19 | A válaszfejlécek ellenőrzése (F12 → Network → a `localhost` kérés → Headers) | a `Content-Security-Policy` és a többi biztonsági fejléc szerepel |
+| 20 | A konzolban: `document.body.innerHTML += '<img src=x onerror=alert(1)>'` | a CSP megtagadja a beépített eseménykezelő futtatását, az `alert` nem jelenik meg, a konzolon CSP-hiba látszik |
 
 ## Képernyőképek a dokumentációhoz
 
@@ -75,7 +81,9 @@ A dolgozathoz jól használható bizonyítékok:
 - a **`data/queue.json`** tartalma (7. teszt),
 - a **kulcsváltozás-figyelmeztetés** (10. teszt),
 - a beszélgetés tetején lévő **ujjlenyomat** mindkét oldalon (4. teszt),
-- az **újrajátszás és a visszatükrözés** észlelése (13. és 14. teszt).
+- az **újrajátszás és a visszatükrözés** észlelése (13. és 14. teszt),
+- a **kézbesítési pipák** (15. és 16. teszt),
+- a **CSP-hiba** a konzolon (20. teszt).
 
 ## Gyakori hibák
 

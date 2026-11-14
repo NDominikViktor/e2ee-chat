@@ -1,12 +1,32 @@
 // client/client.js
-// Regisztráció/belépés, tartós identitáskulcs, kulcs-címtár, beszélgetésenkénti
-// közös kulcs és titkosított üzenetváltás. A partner publikus kulcsát a szerver
-// címtárából vesszük, így a partnernek nem kell online lennie a kulcs levezetéséhez.
-// A szerver csak a címzettet látja, az üzenet tartalmát (iv + ciphertext) nem.
+// Regisztráció/belépés, tartós identitáskulcs, kulcs-címtár, irányonkénti kulcsok,
+// titkosított üzenetváltás, kézbesítési visszaigazolás, "ír..." jelzés és értesítések.
+// A partner publikus kulcsát a szerver címtárából vesszük, így a partnernek nem kell
+// online lennie a kulcs levezetéséhez. A szerver csak a címzettet látja, az üzenet
+// tartalmát (iv + ciphertext) nem. A visszaigazolás és az "ír..." jelzés is ugyanazon
+// a titkosított csatornán megy, mint a szöveges üzenet.
 
 import {
-  generateKeyPair,exportPublicKey,importPublicKey,deriveSessionKeys,encrypt,decrypt,fingerprint,} from './crypto.js';
-import {loadIdentity,saveIdentity,loadPeerKey,savePeerKey,addMessage,loadMessages,clearMessages,loadCounters,saveCounters,} from './keystore.js';
+  generateKeyPair,
+  exportPublicKey,
+  importPublicKey,
+  deriveSessionKeys,
+  encrypt,
+  decrypt,
+  fingerprint,
+} from './crypto.js';
+import {
+  loadIdentity,
+  saveIdentity,
+  loadPeerKey,
+  savePeerKey,
+  addMessage,
+  loadMessages,
+  clearMessages,
+  setMessageStatus,
+  loadCounters,
+  saveCounters,
+} from './keystore.js';
 
 const loginScreen = document.getElementById('login');
 const loginForm = document.getElementById('login-form');
@@ -26,11 +46,17 @@ const keyWarningText = document.getElementById('key-warning-text');
 const keyAcceptButton = document.getElementById('key-accept');
 const clearHistoryButton = document.getElementById('clear-history');
 const messagesEl = document.getElementById('messages');
+const typingEl = document.getElementById('typing');
 const form = document.getElementById('form');
 const textInput = document.getElementById('text');
 const sendButton = form.querySelector('button');
+const optSound = document.getElementById('opt-sound');
+const optTyping = document.getElementById('opt-typing');
+const notifyButton = document.getElementById('notify-btn');
 
 const DEFAULT_PLACEHOLDER = 'Írj üzenetet...';
+const TYPING_INTERVAL = 3000; // ennyi időnként küldünk legfeljebb "ír..." jelzést
+const TYPING_DISPLAY = 4000;  // ennyi ideig mutatjuk a partner "ír..." jelzését
 
 const LOGIN_ERRORS = {
   invalid: 'Érvénytelen név (1-20 karakter: betű, szám, _ . -).',
@@ -49,7 +75,7 @@ let myPublicJwk = null;   // a saját publikus kulcs küldhető formában
 let directory = new Map(); // kisbetűs név -> { name, online, key } (a saját fiókunk nélkül)
 let activeKey = null;     // a kiválasztott partner kisbetűs neve
 
-// Beszélgetések: kisbetűs név -> {name, sharedKey, keyId, fingerprint, trust, pending, messages, unread}
+// Beszélgetések: kisbetűs név -> {name, sharedKey, keyId, fingerprint, trust, pending, messages, unread, ...}
 const conversations = new Map();
 
 function getConversation(name) {
@@ -57,17 +83,20 @@ function getConversation(name) {
   if (!conversations.has(key)) {
     conversations.set(key, {
       name,
-      sharedKey: null,
-      keyId: null,   // a legutóbb feldolgozott partnerkulcs azonosítója
+      sharedKey: null, // { sendKey, receiveKey }
+      keyId: null,     // a legutóbb feldolgozott partnerkulcs azonosítója
       fingerprint: null,
-      trust: null,   // 'new' (első találkozás), 'known' (egyezik), 'changed' (megváltozott)
-      pending: null, // elfogadásra váró új kulcs: { jwk }
-      messages: [],  // {kind: 'own' | 'peer' | 'system', text}
+      trust: null,     // 'new' (első találkozás), 'known' (egyezik), 'changed' (megváltozott)
+      pending: null,   // elfogadásra váró új kulcs: { jwk }
+      messages: [],    // {kind: 'own' | 'peer' | 'system', text, ts, seq, status}
       unread: 0,
-      work: null,    // a kulcsfeldolgozás sorba állítására
-      historyPromise: null, // az előzmény betöltése (egyszer fut le beszélgetésenként)
-      counters: null,                    // { epoch, sent, received }, az üzenetszámlálók
-      sendChain: Promise.resolve(),      // a küldések sorba állítására
+      work: null,                   // a kulcsfeldolgozás sorba állítására
+      historyPromise: null,         // az előzmény betöltése (egyszer fut le beszélgetésenként)
+      counters: null,               // { epoch, sent, received }, az üzenetszámlálók
+      sendChain: Promise.resolve(), // a küldések sorba állítására
+      typingUntil: 0,               // a partner "ír..." jelzésének lejárata
+      typingTimer: null,
+      lastTypingSent: 0,
     });
   }
   return conversations.get(key);
@@ -81,32 +110,92 @@ function sendJson(obj) {
   if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(obj));
 }
 
-// A beszélgetés mentett előzményének betöltése, a memóriában lévő üzenetek elé.
-// Beszélgetésenként csak egyszer fut le, és minden mentés előtt meg kell várni,
-// így nem keletkezhet duplikáció.
-function loadHistory(conv) {
-  conv.historyPromise ??= (async () => {
-    try {
-      const stored = await loadMessages(myName, conv.name);
-      const history = stored.map(({ kind, text, ts }) => ({ kind, text, ts }));
-      conv.messages = [...history, ...conv.messages];
-    } catch (err) {
-      console.warn('Az előzmény betöltése nem sikerült:', err);
-    }
-  })();
-  return conv.historyPromise;
-}
-
-// Üzenet mentése az előzménybe (rendszerüzeneteket nem mentünk).
-function persist(conv, entry) {
-  if (entry.kind === 'system') return;
-  addMessage(myName, conv.name, entry).catch((err) =>
-    console.warn('Az üzenet mentése nem sikerült:', err)
-  );
-}
-
 function keyIdOf(jwk) {
   return `${jwk.x}.${jwk.y}`;
+}
+
+// --- Beállítások (csak ebben a böngészőben, a localStorage-ban) ---
+
+function loadOption(name, fallback) {
+  try {
+    const value = localStorage.getItem(`e2ee-opt-${name}`);
+    return value === null ? fallback : value === '1';
+  } catch {
+    return fallback;
+  }
+}
+
+function saveOption(name, value) {
+  try {
+    localStorage.setItem(`e2ee-opt-${name}`, value ? '1' : '0');
+  } catch {
+    // a beállítás nélkül is működik az alkalmazás
+  }
+}
+
+// --- Hangjelzés és értesítés ---
+
+let audioCtx = null;
+
+// A böngésző csak felhasználói interakció után engedi a hangot, ezért az első kattintásnál készítjük elő.
+function unlockAudio() {
+  try {
+    audioCtx ??= new AudioContext();
+    audioCtx.resume();
+  } catch {
+    // hangjelzés nélkül is működik
+  }
+}
+
+function playBeep() {
+  if (!optSound.checked) return;
+  try {
+    audioCtx ??= new AudioContext();
+    if (audioCtx.state === 'suspended') audioCtx.resume();
+    const osc = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    const now = audioCtx.currentTime;
+    osc.type = 'sine';
+    osc.frequency.value = 880;
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.exponentialRampToValueAtTime(0.15, now + 0.01);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.25);
+    osc.connect(gain).connect(audioCtx.destination);
+    osc.start(now);
+    osc.stop(now + 0.3);
+  } catch {
+    // hangjelzés nélkül is működik
+  }
+}
+
+// Az értesítésben szándékosan csak a feladó neve szerepel, az üzenet szövege nem:
+// a lezárt képernyőn megjelenő értesítés ugyanis kiszivárogtathatná a titkosított tartalmat.
+function showNotification(conv) {
+  if (!document.hidden) return;
+  if (!('Notification' in window) || Notification.permission !== 'granted') return;
+  try {
+    const notification = new Notification('E2EE Chat', {
+      body: `${conv.name} új üzenetet küldött`,
+      tag: conv.name.toLowerCase(), // egy partnertől érkező értesítések összevonódnak
+    });
+    notification.onclick = () => {
+      window.focus();
+      selectPeer(conv.name);
+      notification.close();
+    };
+  } catch (err) {
+    console.warn('Az értesítés nem jeleníthető meg:', err);
+  }
+}
+
+function updateNotifyButton() {
+  notifyButton.hidden = !('Notification' in window) || Notification.permission !== 'default';
+}
+
+function updateTitle() {
+  let total = 0;
+  for (const conv of conversations.values()) total += conv.unread;
+  document.title = total > 0 ? `(${total}) E2EE Chat` : 'E2EE Chat';
 }
 
 // --- Identitáskulcs ---
@@ -154,12 +243,14 @@ function setAuthBusy(busy) {
 function showLogin() {
   appEl.hidden = true;
   loginScreen.hidden = false;
+  document.title = 'E2EE Chat';
 }
 
 function showApp() {
   loginScreen.hidden = true;
   appEl.hidden = false;
   meEl.textContent = myName;
+  updateNotifyButton();
 }
 
 function formatTime(ts) {
@@ -173,7 +264,7 @@ function formatTime(ts) {
 
 // Üzenet kirakása. A tartalmat textContent-tel írjuk be (nem innerHTML),
 // így a bejövő szöveg nem tud HTML-ként/scriptként értelmeződni (XSS ellen).
-function appendMessage(conv, { kind, text, ts }) {
+function appendMessage(conv, { kind, text, ts, status }) {
   const li = document.createElement('li');
   li.className = kind === 'own' ? 'message own' : kind === 'system' ? 'message system' : 'message';
 
@@ -192,13 +283,24 @@ function appendMessage(conv, { kind, text, ts }) {
     const timeEl = document.createElement('span');
     timeEl.className = 'time';
     timeEl.textContent = formatTime(ts);
+
+    // ✓ elküldve, ✓✓ a partner kliense visszafejtette (a régi, állapot nélküli üzeneteknél nincs jelzés)
+    if (kind === 'own' && status) {
+      const ticks = document.createElement('span');
+      ticks.className = status === 'delivered' ? 'ticks delivered' : 'ticks';
+      ticks.textContent = status === 'delivered' ? '✓✓' : '✓';
+      ticks.title = status === 'delivered' ? 'A partner kliense megkapta' : 'Elküldve';
+      timeEl.append(ticks);
+    }
     li.append(timeEl);
   }
 
   messagesEl.append(li);
   messagesEl.scrollTop = messagesEl.scrollHeight;
 }
+
 function renderContacts() {
+  updateTitle();
   contactsEl.replaceChildren();
 
   if (directory.size === 0) {
@@ -243,6 +345,13 @@ function renderContacts() {
   }
 }
 
+function renderTyping() {
+  const conv = activeConversation();
+  const on = Boolean(conv) && conv.typingUntil > Date.now();
+  typingEl.hidden = !on;
+  if (on) typingEl.textContent = `${conv.name} ír...`;
+}
+
 function renderChat() {
   const conv = activeConversation();
   messagesEl.replaceChildren();
@@ -254,6 +363,7 @@ function renderChat() {
     fingerprintEl.hidden = true;
     keyWarningEl.hidden = true;
     clearHistoryButton.hidden = true;
+    typingEl.hidden = true;
     textInput.disabled = true;
     textInput.placeholder = DEFAULT_PLACEHOLDER;
     sendButton.disabled = true;
@@ -261,6 +371,7 @@ function renderChat() {
   }
 
   clearHistoryButton.hidden = false;
+
   const peer = directory.get(activeKey);
   const peerOnline = peer?.online === true;
   const hasKey = Boolean(peer?.key);
@@ -312,9 +423,16 @@ function renderChat() {
     secure && !peerOnline ? 'A partner offline, az üzenet később érkezik meg' : DEFAULT_PLACEHOLDER;
 
   for (const m of conv.messages) appendMessage(conv, m);
+  renderTyping();
 }
 
 // --- Partner kulcsa (címtár + trust on first use) ---
+
+function persistCounters(conv) {
+  saveCounters(myName, conv.name, conv.counters).catch((err) =>
+    console.warn('A számlálók mentése nem sikerült:', err)
+  );
+}
 
 // A partner kulcsából irányonkénti kulcsokat és ujjlenyomatot készít, a beszélgetés biztonságossá válik.
 async function establish(conv, jwk) {
@@ -333,12 +451,6 @@ async function establish(conv, jwk) {
     console.warn('A számlálók betöltése nem sikerült:', err);
   }
   conv.counters = stored?.epoch === epoch ? { ...stored } : { epoch, sent: 0, received: 0 };
-}
-
-function persistCounters(conv) {
-  saveCounters(myName, conv.name, conv.counters).catch((err) =>
-    console.warn('A számlálók mentése nem sikerült:', err)
-  );
 }
 
 // Megnézi a címtárban a partner kulcsát, és összeveti a korábban elmentettel.
@@ -405,6 +517,32 @@ keyAcceptButton.addEventListener('click', async () => {
   renderChat();
 });
 
+// --- Előzmény ---
+
+// A beszélgetés mentett előzményének betöltése, a memóriában lévő üzenetek elé.
+// Beszélgetésenként csak egyszer fut le, és minden mentés előtt meg kell várni,
+// így nem keletkezhet duplikáció.
+function loadHistory(conv) {
+  conv.historyPromise ??= (async () => {
+    try {
+      const stored = await loadMessages(myName, conv.name);
+      const history = stored.map(({ kind, text, ts, seq, status }) => ({ kind, text, ts, seq, status }));
+      conv.messages = [...history, ...conv.messages];
+    } catch (err) {
+      console.warn('Az előzmény betöltése nem sikerült:', err);
+    }
+  })();
+  return conv.historyPromise;
+}
+
+// Üzenet mentése az előzménybe (rendszerüzeneteket nem mentünk).
+function persist(conv, entry) {
+  if (entry.kind === 'system') return;
+  addMessage(myName, conv.name, entry).catch((err) =>
+    console.warn('Az üzenet mentése nem sikerült:', err)
+  );
+}
+
 // Az aktív beszélgetés előzményének törlése
 clearHistoryButton.addEventListener('click', async () => {
   const conv = activeConversation();
@@ -421,6 +559,33 @@ clearHistoryButton.addEventListener('click', async () => {
   conv.messages = [];
   renderChat();
 });
+
+// --- Küldés ---
+
+// Titkosított adat küldése egy partnernek. A szöveges üzenet, a visszaigazolás és az "ír..."
+// jelzés ugyanazt az utat járja: a küldések sorba állítva, egyetlen sorszám-számlálóval mennek,
+// így a fogadó csak növekvő sorszámot fogad el. Az onSent a küldés után azonnal lefut.
+function sendEncrypted(conv, payload, onSent) {
+  const task = conv.sendChain
+    .then(async () => {
+      await loadHistory(conv);
+      if (!conv.sharedKey) return null; // közben megváltozott a partner kulcsa
+
+      const n = conv.counters.sent + 1;
+      const encrypted = await encrypt(conv.sharedKey.sendKey, JSON.stringify({ ...payload, n }));
+      conv.counters.sent = n;
+      persistCounters(conv); // előbb mentjük, mint hogy elküldjük, így egy sorszám sosem használódik kétszer
+      sendJson({ type: 'message', to: conv.name, ...encrypted });
+      onSent?.(n);
+      return n;
+    })
+    .catch((err) => {
+      console.warn('A küldés nem sikerült:', err);
+      return null;
+    });
+  conv.sendChain = task;
+  return task;
+}
 
 // --- Beszélgetés kiválasztása ---
 
@@ -439,7 +604,35 @@ async function selectPeer(name) {
   }
 }
 
-// --- Üzenet fogadása ---
+// --- Fogadás ---
+
+// A partner jelezte, hogy a kliense visszafejtette a seq sorszámú üzenetünket.
+function markDelivered(conv, seq) {
+  // A legutóbbi ilyen sorszámú saját üzenet: a sorszámok kulcscserénél újraindulnak
+  for (let i = conv.messages.length - 1; i >= 0; i--) {
+    const m = conv.messages[i];
+    if (m.kind === 'own' && m.seq === seq) {
+      if (m.status !== 'delivered') {
+        m.status = 'delivered';
+        setMessageStatus(myName, conv.name, seq, 'delivered').catch((err) =>
+          console.warn('Az állapot mentése nem sikerült:', err)
+        );
+        if (activeKey === conv.name.toLowerCase()) renderChat();
+      }
+      return;
+    }
+  }
+}
+
+function showTyping(conv) {
+  conv.typingUntil = Date.now() + TYPING_DISPLAY;
+  clearTimeout(conv.typingTimer);
+  conv.typingTimer = setTimeout(() => {
+    conv.typingUntil = 0;
+    if (activeKey === conv.name.toLowerCase()) renderTyping();
+  }, TYPING_DISPLAY);
+  if (activeKey === conv.name.toLowerCase()) renderTyping();
+}
 
 async function handleEncryptedMessage({ from, iv, ciphertext, ts }) {
   const conv = getConversation(String(from));
@@ -448,18 +641,19 @@ async function handleEncryptedMessage({ from, iv, ciphertext, ts }) {
 
   const time = typeof ts === 'number' ? ts : Date.now();
   const entries = [];
+  let incoming = null; // a beérkezett szöveges üzenet sorszáma (erre küldünk visszaigazolást)
 
   if (!conv.sharedKey) {
-    entries.push({
-      kind: 'system',
-      text: 'Üzenet érkezett, de nem fejthető vissza (a partner kulcsa nem megbízható vagy hiányzik).',
-    });
+    const text = 'Üzenet érkezett, de nem fejthető vissza (a partner kulcsa nem megbízható vagy hiányzik).';
+    // Ugyanazt a figyelmeztetést nem ismételjük, még ha a partner több jelzést is küld
+    if (conv.messages.at(-1)?.text !== text) entries.push({ kind: 'system', text });
   } else {
     try {
       // A fogadó kulccsal próbálunk visszafejteni: a feladó üzenete ezzel a kulccsal van titkosítva,
       // a visszatükrözött (a saját küldő kulcsunkkal titkosított) üzenet viszont hibát ad.
       const plaintext = await decrypt(conv.sharedKey.receiveKey, { iv, ciphertext });
-      const { text, n } = JSON.parse(plaintext);
+      const data = JSON.parse(plaintext);
+      const n = data.n;
       if (!Number.isSafeInteger(n) || n < 1) throw new Error('Érvénytelen sorszám');
 
       if (n <= conv.counters.received) {
@@ -476,7 +670,15 @@ async function handleEncryptedMessage({ from, iv, ciphertext, ts }) {
         }
         conv.counters.received = n;
         persistCounters(conv);
-        entries.push({ kind: 'peer', text: String(text), ts: time });
+
+        if (Number.isSafeInteger(data.ack)) {
+          markDelivered(conv, data.ack); // visszaigazolás a saját üzenetünkről
+        } else if (data.typing === true) {
+          showTyping(conv); // a partner éppen ír
+        } else if (typeof data.text === 'string') {
+          entries.push({ kind: 'peer', text: data.text, ts: time });
+          incoming = n;
+        }
       }
     } catch {
       entries.push({ kind: 'system', text: 'Egy üzenetet nem sikerült visszafejteni.' });
@@ -484,16 +686,35 @@ async function handleEncryptedMessage({ from, iv, ciphertext, ts }) {
   }
 
   const active = activeKey === conv.name.toLowerCase();
+  const seen = active && !document.hidden; // látja-e a felhasználó az üzenetet
+
+  if (incoming !== null) {
+    conv.typingUntil = 0; // az üzenet megérkezett, az "ír..." jelzés lejárt
+    clearTimeout(conv.typingTimer);
+    if (active) renderTyping();
+  }
+
   for (const entry of entries) {
     conv.messages.push(entry);
     persist(conv, entry);
     if (active) appendMessage(conv, entry);
   }
-  if (!active) {
+
+  if (entries.length > 0 && !seen) {
     conv.unread += 1;
     renderContacts();
   }
+
+  if (incoming !== null) {
+    // Visszaigazolás a feladónak: a kliens visszafejtette az üzenetet (a szerver ebből nem lát semmit)
+    sendEncrypted(conv, { ack: incoming });
+    if (!seen) {
+      playBeep();
+      showNotification(conv);
+    }
+  }
 }
+
 // --- Címtár frissítése ---
 
 async function handleUsers(list) {
@@ -518,6 +739,7 @@ function resetSession() {
   myPublicJwk = null;
   directory = new Map();
   activeKey = null;
+  for (const conv of conversations.values()) clearTimeout(conv.typingTimer);
   conversations.clear();
   loginPassword.value = '';
   showLogin();
@@ -602,7 +824,7 @@ function connect() {
   });
 }
 
-// --- Űrlapok ---
+// --- Űrlapok és események ---
 
 function submitAuth(type) {
   if (socket?.readyState !== WebSocket.OPEN) {
@@ -623,7 +845,7 @@ registerButton.addEventListener('click', () => {
   if (loginForm.reportValidity()) submitAuth('register');
 });
 
-form.addEventListener('submit', async (event) => {
+form.addEventListener('submit', (event) => {
   event.preventDefault();
   const conv = activeConversation();
   if (!conv?.sharedKey) return;
@@ -633,28 +855,55 @@ form.addEventListener('submit', async (event) => {
 
   textInput.value = '';
   textInput.focus();
+  conv.lastTypingSent = 0;
 
-  // A küldéseket beszélgetésenként sorba állítjuk, így a sorszámok sorrendje
-  // megegyezik az elküldés sorrendjével (a fogadó csak növekvő sorszámot fogad el).
-  conv.sendChain = conv.sendChain
-    .then(async () => {
-      await loadHistory(conv);
-      if (!conv.sharedKey) return; // közben megváltozott a partner kulcsa
-
-      const n = conv.counters.sent + 1;
-      const payload = await encrypt(conv.sharedKey.sendKey, JSON.stringify({ text, n }));
-      conv.counters.sent = n;
-      persistCounters(conv); // előbb mentjük, mint hogy elküldjük, így egy sorszám sosem használódik kétszer
-      sendJson({ type: 'message', to: conv.name, ...payload });
-
-      const entry = { kind: 'own', text, ts: Date.now() };
-      conv.messages.push(entry);
-      persist(conv, entry);
-      if (activeKey === conv.name.toLowerCase()) appendMessage(conv, entry);
-    })
-    .catch((err) => console.warn('A küldés nem sikerült:', err));
+  sendEncrypted(conv, { text }, (n) => {
+    const entry = { kind: 'own', text, ts: Date.now(), seq: n, status: 'sent' };
+    conv.messages.push(entry);
+    persist(conv, entry);
+    if (activeKey === conv.name.toLowerCase()) appendMessage(conv, entry); // a saját üzenetet közvetlenül mutatjuk
+  });
 });
+
+// "Ír..." jelzés: gépelés közben legfeljebb néhány másodpercenként, csak online partnernek
+// (egy offline partner üzenetsorába felesleges jelzéseket nem teszünk).
+textInput.addEventListener('input', () => {
+  if (!optTyping.checked || !textInput.value.trim()) return;
+  const conv = activeConversation();
+  if (!conv?.sharedKey || directory.get(activeKey)?.online !== true) return;
+
+  const now = Date.now();
+  if (now - conv.lastTypingSent < TYPING_INTERVAL) return;
+  conv.lastTypingSent = now;
+  sendEncrypted(conv, { typing: true });
+});
+
+// Ha a felhasználó visszatér a fülre, az aktív beszélgetés üzeneteit láttnak tekintjük
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) return;
+  const conv = activeConversation();
+  if (conv && conv.unread > 0) {
+    conv.unread = 0;
+    renderContacts();
+  }
+});
+
+notifyButton.addEventListener('click', async () => {
+  try {
+    await Notification.requestPermission();
+  } catch (err) {
+    console.warn('Az értesítési engedély kérése nem sikerült:', err);
+  }
+  updateNotifyButton();
+});
+
+optSound.addEventListener('change', () => saveOption('sound', optSound.checked));
+optTyping.addEventListener('change', () => saveOption('typing', optTyping.checked));
+document.addEventListener('click', unlockAudio, { once: true });
 
 // --- Indulás ---
 
+optSound.checked = loadOption('sound', true);
+optTyping.checked = loadOption('typing', true);
+updateNotifyButton();
 connect();

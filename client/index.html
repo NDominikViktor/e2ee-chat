@@ -28,6 +28,12 @@
         <span id="status" class="status status-offline">Nincs kapcsolat</span>
       </div>
       <ul id="contacts" class="contacts"></ul>
+      <div class="sidebar-footer">
+        <label><input type="checkbox" id="opt-sound"> Hangjelzés</label>
+        <label><input type="checkbox" id="opt-typing"> „Ír...” jelzés küldése</label>
+        <button type="button" id="notify-btn" class="small" hidden>Értesítések bekapcsolása</button>
+      </div>
+      
     </aside>
 
     <main class="chat">
@@ -45,6 +51,7 @@
       </div>
 
       <ul id="messages" class="messages"></ul>
+      <div id="typing" class="typing" hidden></div>
 
       <form id="form" class="composer">
         <input id="text" type="text" placeholder="Írj üzenetet..." autocomplete="off" required>

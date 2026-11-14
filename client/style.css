@@ -311,3 +311,41 @@ button.small {
   font-size: 0.8rem;
   background: #3a444c;
 }
+
+/* --- Beállítások az oldalsávban --- */
+
+.sidebar-footer {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 10px 16px;
+  border-top: 1px solid #333c42;
+  font-size: 0.8rem;
+}
+
+.sidebar-footer label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
+
+/* --- „Ír...” jelzés --- */
+
+.typing {
+  padding: 4px 16px;
+  font-size: 0.8rem;
+  font-style: italic;
+  opacity: 0.7;
+}
+
+/* --- Kézbesítési pipák --- */
+
+.message .ticks {
+  margin-left: 6px;
+}
+
+.message .ticks.delivered {
+  color: #7fd0ff;
+}

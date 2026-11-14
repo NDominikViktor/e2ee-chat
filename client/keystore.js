@@ -76,10 +76,11 @@ export function savePeerKey(me, peer, jwk) {
 
 // --- Üzenet-előzmény ---
 
-// Egy üzenet mentése: { kind: 'own' | 'peer', text, ts }
-export function addMessage(me, peer, { kind, text, ts }) {
+// Egy üzenet mentése: { kind: 'own' | 'peer', text, ts, seq, status }
+// A seq és a status csak a saját üzeneteknél van (sorszám és kézbesítési állapot).
+export function addMessage(me, peer, { kind, text, ts, seq, status }) {
   return withStore(MESSAGES, 'readwrite', (store) =>
-    store.add({ conv: pairId(me, peer), kind, text, ts })
+    store.add({ conv: pairId(me, peer), kind, text, ts, seq, status })
   );
 }
 
@@ -115,4 +116,23 @@ export function loadCounters(me, peer) {
 
 export function saveCounters(me, peer, counters) {
   return withStore(COUNTERS, 'readwrite', (store) => store.put({ ...counters }, pairId(me, peer)));
+}
+
+// Egy saját üzenet kézbesítési állapotának frissítése a sorszáma alapján.
+// A sorszámok kulcscserénél nulláról újraindulnak, ezért a legutóbbi egyező üzenetet frissítjük.
+export function setMessageStatus(me, peer, seq, status) {
+  return withStore(MESSAGES, 'readwrite', (store) => {
+    const request = store.index('conv').openCursor(IDBKeyRange.only(pairId(me, peer)), 'prev');
+    request.onsuccess = () => {
+      const cursor = request.result;
+      if (!cursor) return;
+      const value = cursor.value;
+      if (value.kind === 'own' && value.seq === seq) {
+        cursor.update({ ...value, status }); // megtaláltuk, itt megállunk
+      } else {
+        cursor.continue();
+      }
+    };
+    return request;
+  });
 }

@@ -39,7 +39,7 @@ Mivel az identitáskulcsok tartósak, egy beszélgetőpár kulcsai a kulcsok cse
 
 Küldéskor:
 
-1. A tartalom egy JSON objektum: `{"text": "...", "n": 7}`, ahol `n` az üzenet **sorszáma** az adott irányban (1-től növekvő). A sorszám a titkosított részben utazik, így a szerver nem látja és nem tudja átírni.
+1. A tartalom egy JSON objektum: `{"text": "...", "n": 7}`, ahol `n` az üzenet **sorszáma** az adott irányban (1-től növekvő). A sorszám a titkosított részben utazik, így a szerver nem látja és nem tudja átírni. A tartalom lehet szöveges üzenet (`text`), kézbesítési visszaigazolás (`ack`, a visszaigazolt üzenet sorszámával) vagy „ír...” jelzés (`typing`): mind ugyanazzal a kulccsal és ugyanazzal a sorszámozással megy, ezért a szerver nem tud hamis visszaigazolást előállítani, és csak a méretből és az időzítésből tud következtetni arra, hogy melyik típusról van szó.
 2. Az üzenethez a kliens **új, véletlen 12 bájtos IV-t** generál.
 3. Az AES-GCM a **küldő irányú kulccsal** titkosítja és hitelesíti a tartalmat. A kimenet a titkosított szöveg a hitelesítő címkével együtt.
 4. Az `iv` és a `ciphertext` base64 kódolással, JSON-ban megy a szerverre. A számlálót a kliens a küldés **előtt** menti, így egy sorszám sosem használódik kétszer.
@@ -63,6 +63,7 @@ A feladó nevét nem a titkosított tartalom hordozza, hanem a `from` mező, ami
 | Üzenet **újrajátszása** | sorszám, az ismétlés eldobásra kerül |
 | Üzenetek **átrendezése, kiesése** | sorszámugrás, a kliens hiányt jelez |
 | Üzenetek eldobása vagy késleltetése | nem akadályozható meg (csak észrevehető a sorszámugrásból) |
+| **Hamis kézbesítési visszaigazolás** | a visszaigazolás is hitelesített, titkosított üzenet, a szerver nem tudja előállítani |
 
 ### Miért új IV minden üzenethez
 

@@ -33,6 +33,17 @@ Ez a fejezet azt írja le, **kitől és mitől** véd az alkalmazás, és mi az,
 
 A **metaadat** (ki, kivel, mikor) tehát látszik. Az E2EE a tartalmat védi, a kapcsolati mintázatot nem.
 
+### Visszaigazolás és „ír...” jelzés: tudatos kompromisszum
+
+A kézbesítési visszaigazolás (✓✓) és az „ír...” jelzés **titkosított üzenetként** megy, a szerver a tartalmukat nem látja, és nem tud hamisat előállítani. A **forgalmi mintázatot** viszont látja: egy beérkező üzenet után rövid idővel küldött kis méretű üzenet nagy valószínűséggel visszaigazolás, a gépelés közbeni, rendszeres kis üzenetek pedig „ír...” jelzések. Ezek elárulják, hogy a felhasználó **éppen aktív**, és mikor olvassa a beszélgetést.
+
+Ez a használhatóság és az adatvédelem közötti kompromisszum. Mérséklésként:
+- az „ír...” jelzés küldése a felhasználó által **kikapcsolható** (az oldalsávban), és csak online partnernek megy,
+- a visszaigazolás csak „a kliens visszafejtette” állapotot jelzi, **olvasási** visszaigazolás („látta”) nincs,
+- a böngészőértesítés **csak a feladó nevét** tartalmazza, az üzenet szövegét nem (a lezárt képernyőn megjelenő értesítés különben kiszivárogtatná a tartalmat).
+
+Teljes védelmet a forgalom mintázata ellen csak kitöltés és álüzenetek (cover traffic) adnának, ezt a projekt nem tartalmazza.
+
 ## Támadási forgatókönyvek
 
 ### 1. Passzív hálózati megfigyelő
@@ -63,8 +74,8 @@ Ez a legfontosabb korlát, és a szakdolgozatban nyíltan ki kell mondani: a sze
 
 ### 5. Kódbeszúrás (XSS)
 
-- **Védelem:** a bejövő szöveg minden megjelenítési helyen `textContent`-tel kerül az oldalra, `innerHTML` sehol nincs használva, így egy üzenetbe írt `<script>` sima szövegként jelenik meg.
-- **Maradék kockázat:** egy XSS hiba esetén a nem exportálható kulcs bájtjait nem lehetne kiolvasni, de **használni** igen (az oldalon futó kód tud vele titkosítani és visszafejteni). Content-Security-Policy fejléc még nincs beállítva.
+- **Védelem:** a bejövő szöveg minden megjelenítési helyen `textContent`-tel kerül az oldalra, `innerHTML` sehol nincs használva, így egy üzenetbe írt `<script>` sima szövegként jelenik meg. Emellett a szerver szigorú **Content-Security-Policy** fejlécet küld: csak a saját forrásból származó script futhat, az inline script és az `eval` tiltott, a kapcsolat csak a saját szerverre épülhet ki.
+- **Maradék kockázat:** egy XSS hiba esetén a nem exportálható kulcs bájtjait nem lehetne kiolvasni, de **használni** igen (az oldalon futó kód tud vele titkosítani és visszafejteni). A CSP a kárt korlátozza (például megnehezíti az adatok külső címre küldését), de a hibát nem szünteti meg.
 
 ### 6. Jelszótalálgatás
 
@@ -98,6 +109,10 @@ A `from` mezőt a szerver tölti ki a hitelesített munkamenet alapján, a klien
 
 - **Védelem:** a privát kulcs nem exportálható.
 - **Maradék kockázat:** a helyi előzmény **titkosítatlanul** van az IndexedDB-ben, a böngészőprofilhoz hozzáférő támadó elolvashatja. A kulcsot is tudja használni a profilon belül. Képernyőzár és lemeztitkosítás ajánlott.
+
+### 13. Értesítések
+
+A böngészőértesítés a lezárt képernyőn vagy a megosztott képernyőn is megjelenhet. Ezért az értesítés **csak a feladó nevét** mutatja („kati új üzenetet küldött”), az üzenet szövegét sosem. Az értesítések opcionálisak, a felhasználónak külön engedélyeznie kell őket.
 
 ## Összefoglaló
 
