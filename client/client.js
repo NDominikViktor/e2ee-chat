@@ -20,13 +20,17 @@ import {
   saveIdentity,
   loadPeerKey,
   savePeerKey,
+  loadCounters,
+  saveCounters,
+} from './keystore.js';
+import {
+  unlockVault,
+  lockVault,
   addMessage,
   loadMessages,
   clearMessages,
   setMessageStatus,
-  loadCounters,
-  saveCounters,
-} from './keystore.js';
+} from './vault.js';
 
 const loginScreen = document.getElementById('login');
 const loginForm = document.getElementById('login-form');
@@ -74,6 +78,7 @@ let keyPair = null;       // a fiók tartós ECDH kulcspárja (belépés után t
 let myPublicJwk = null;   // a saját publikus kulcs küldhető formában
 let directory = new Map(); // kisbetűs név -> { name, online, key } (a saját fiókunk nélkül)
 let activeKey = null;     // a kiválasztott partner kisbetűs neve
+let pendingPassword = ''; // a belépéshez beírt jelszó, csak a helyi titkosító kulcs levezetéséig él
 
 // Beszélgetések: kisbetűs név -> {name, sharedKey, keyId, fingerprint, trust, pending, messages, unread, ...}
 const conversations = new Map();
@@ -735,7 +740,9 @@ async function handleUsers(list) {
 
 function resetSession() {
   myName = null;
-  keyPair = null;
+  pendingPassword = '';
+  lockVault();
+  keyPair = null;tity
   myPublicJwk = null;
   directory = new Map();
   activeKey = null;
@@ -751,6 +758,16 @@ async function handleServerMessage(event) {
   switch (msg.type) {
     case 'login-ok': {
       const identity = await loadOrCreateIdentity(msg.name);
+      // A helyi előzmény titkosító kulcsa a jelszóból készül, és csak a memóriában él
+      try {
+        const { reset } = await unlockVault(msg.name, pendingPassword);
+        if (reset) {
+          alert('A helyi előzmény egy korábbi jelszóval készült, ezért nem olvasható. Új előzmény indul.');
+        }
+      } catch (err) {
+        console.warn('A helyi előzmény feloldása nem sikerült, az előzmény ki van kapcsolva:', err);
+      }
+      pendingPassword = '';
       keyPair = identity.keyPair;
       myPublicJwk = identity.publicJwk;
       myName = msg.name;
@@ -766,6 +783,7 @@ async function handleServerMessage(event) {
     }
     case 'login-error':
       setAuthBusy(false);
+      pendingPassword = '';
       loginError.textContent = LOGIN_ERRORS[msg.reason] ?? 'Sikertelen belépés.';
       break;
     case 'key-error':
@@ -833,6 +851,7 @@ function submitAuth(type) {
   }
   loginError.textContent = '';
   setAuthBusy(true);
+  pendingPassword = loginPassword.value;
   sendJson({ type, name: loginName.value.trim(), password: loginPassword.value });
 }
 

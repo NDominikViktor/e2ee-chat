@@ -72,6 +72,9 @@ Két fiókhoz nyiss két böngészőablakot (vagy egy normál és egy inkognitó
 | 18 | Gépelés közben, bekapcsolt „Ír...” jelzéssel | a partnernél „NÉV ír...” jelenik meg, az üzenet elküldésekor vagy néhány másodperc után eltűnik; kikapcsolva nem jelenik meg |
 | 19 | A válaszfejlécek ellenőrzése (F12 → Network → a `localhost` kérés → Headers) | a `Content-Security-Policy` és a többi biztonsági fejléc szerepel |
 | 20 | A konzolban: `document.body.innerHTML += '<img src=x onerror=alert(1)>'` | a CSP megtagadja a beépített eseménykezelő futtatását, az `alert` nem jelenik meg, a konzolon CSP-hiba látszik |
+| 21 | Belépés után F12 → Application → IndexedDB → `e2ee-chat` → `messages` | a rekordokban csak `conv`, `v`, `iv` és `data` mező van, olvasható szöveg nincs |
+| 22 | Az oldal frissítése, újbóli belépés | a korábbi üzenetek visszatöltődnek (a kulcs a jelszóból készül, belépéskor kb. egy másodperc a levezetés) |
+| 23 | Egy régi, titkosítatlan előzménnyel rendelkező fiók első belépése | az előzmény megmarad, és titkosított formára íródik át |
 
 ## Képernyőképek a dokumentációhoz
 
@@ -83,7 +86,8 @@ A dolgozathoz jól használható bizonyítékok:
 - a beszélgetés tetején lévő **ujjlenyomat** mindkét oldalon (4. teszt),
 - az **újrajátszás és a visszatükrözés** észlelése (13. és 14. teszt),
 - a **kézbesítési pipák** (15. és 16. teszt),
-- a **CSP-hiba** a konzolon (20. teszt).
+- a **CSP-hiba** a konzolon (20. teszt),
+- a **titkosított `messages` tároló** az IndexedDB-ben (21. teszt).
 
 ## Gyakori hibák
 
@@ -95,3 +99,4 @@ A dolgozathoz jól használható bizonyítékok:
 | `crypto.subtle` nem definiált | az oldal nem `localhost`-on vagy HTTPS-en fut |
 | A beszélgetés „Nincs kulcs” státuszú | a partner még nem lépett be a mostani verzióval, ezért nincs feltöltött publikus kulcsa |
 | A régi `queue.json` üzenetei nem fejthetők vissza | a kulcsséma megváltozott (irányonkénti kulcsok); töröld a `data/queue.json` fájlt |
+| Belépéskor figyelmeztetés, hogy a helyi előzmény nem olvasható | az előzmény egy korábbi jelszóval készült (például a `data/` törlése és újraregisztráció után); új előzmény indul, a régi nem állítható vissza |

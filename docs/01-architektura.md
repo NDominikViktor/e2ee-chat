@@ -38,7 +38,8 @@ flowchart LR
 | `client/index.html`, `client/style.css` | Felület: belépő képernyő, névjegyzék, beszélgetés |
 | `client/client.js` | Alkalmazáslogika: kapcsolat, címtár, beszélgetések, küldés és fogadás |
 | `client/crypto.js` | Az összes kriptográfiai művelet egy helyen (WebCrypto) |
-| `client/keystore.js` | Az IndexedDB kezelése: identitáskulcs, partnerkulcsok, előzmény, üzenetszámlálók |
+| `client/keystore.js` | Az IndexedDB nyers elérése: identitáskulcs, partnerkulcsok, üzenetszámlálók, a helyi titkosítás sója, előzmény-rekordok |
+| `client/vault.js` | A helyi előzmény titkosítása: a jelszóból levezetett kulcs kezelése, rekordok titkosítása és visszafejtése |
 
 A `crypto.js` szándékosan külön modul: a titkosítási kód egy helyen van, jól átlátható és külön tesztelhető.
 
@@ -140,7 +141,8 @@ A fájlokat a szerver ideiglenes fájlba írva, majd átnevezéssel menti (`rena
 |---|---|---|
 | `identities` | fiók neve | A saját kulcspár (nem exportálható privát kulccsal) és a publikus JWK |
 | `peers` | `saját név\|partner neve` | A partner első alkalommal látott publikus kulcsa (`x`, `y`) |
-| `messages` | automatikus `id`, index: `conv` | Visszafejtett üzenetek: `conv`, `kind`, `text`, `ts`, a saját üzeneteknél `seq` (sorszám) és `status` (`sent` vagy `delivered`) |
+| `messages` | automatikus `id`, index: `conv` | **Titkosított** előzmény-rekordok: `conv` (beszélgetés azonosítója), `v`, `iv`, `data`. A tartalom (típus, szöveg, időpont, sorszám, állapot) AES-GCM-mel titkosított |
+| `vault` | fiók neve | A helyi titkosításhoz: a jelszóból kulcsot levezető só és egy ellenőrző blokk |
 | `counters` | `saját név\|partner neve` | Az üzenetek sorszámlálói: `epoch`, `sent`, `received` |
 
 ## Technológiák

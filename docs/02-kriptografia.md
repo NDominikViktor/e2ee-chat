@@ -12,6 +12,7 @@ Az alkalmazás kriptográfiai műveleteit a `client/crypto.js` modul végzi, kiz
 | Véletlenszám | `crypto.getRandomValues` | a böngésző kriptográfiai véletlengenerátora |
 | Ujjlenyomat | SHA-256 | a két publikus kulcsból, 80 bitre csonkolva |
 | Jelszótárolás (szerver) | scrypt | 16 bájtos só, 64 bájtos hash, Node alapértelmezett költségparaméterekkel |
+| Helyi előzmény (kliens) | PBKDF2-SHA256 és AES-256-GCM | 600 000 iteráció, fiókonként véletlen só, rekordonként új IV |
 
 ## Kulcspár és kulcscsere
 
@@ -90,6 +91,18 @@ A szerver soha nem tárol jelszót, csak:
 A belépéskor a szerver újraszámolja a hash-t, és **állandó idejű összehasonlítással** (`timingSafeEqual`) veti össze. Ismeretlen felhasználónévnél is lefut egy ugyanilyen számítás egy előre elkészített álfiókkal, így sem a válasz, sem az idő nem árulja el, hogy létezik-e a név.
 
 A scrypt memóriaigényes függvény, ami drágítja a találgatásos támadást specializált hardveren is.
+
+## A helyi előzmény titkosítása
+
+Az üzenet-előzmény a böngésző IndexedDB-jében van, a `client/vault.js` modul titkosítva tárolja.
+
+- **Kulcs:** belépéskor a kliens a jelszóból **PBKDF2-HMAC-SHA256** függvénnyel (600 000 iteráció, fiókonként véletlen 16 bájtos sóval) egy **AES-256-GCM** kulcsot vezet le. A kulcs nem exportálható, **csak a memóriában él**, kijelentkezéskor vagy a kapcsolat megszakadásakor eldobódik, a lemezre soha nem kerül.
+- **Rekordok:** minden üzenet külön rekord, amely a tartalmat (típus, szöveg, időpont, sorszám, állapot) AES-GCM-mel titkosítva tartalmazza, rekordonként új, véletlen IV-vel. A beszélgetés azonosítója a hitelesített kiegészítő adat (AAD), ezért egy rekordot nem lehet észrevétlenül másik beszélgetéshez átmásolni.
+- **Ellenőrző blokk:** a fiókhoz egy titkosított, ismert érték tartozik, amellyel a kliens eldönti, hogy a levezetett kulcs jó-e. Ha a helyi előzmény egy korábbi jelszóval készült (például a szerver adatainak törlése és újraregisztráció után), az nem olvasható, a kliens erről figyelmeztet, és új előzményt kezd.
+- **Átállás:** az első belépéskor a meglévő, titkosítatlan rekordokat a kliens a helyükön titkosítottra cseréli, így semmi nem vész el.
+- **Biztonságos hiba:** ha a kulcs nem áll rendelkezésre, az előzmény nem töltődik be és nem mentődik, a program sosem ír vissza titkosítatlan adatot.
+
+A kulcs erőssége a jelszó erősségétől függ: a profilhoz hozzáférő támadó offline találgathatja a jelszót az ellenőrző blokk ellen, a 600 000 iteráció ezt lassítja. A partnerek nevei és a számlálók a tárolóban továbbra is olvashatók (lásd [Korlátok](05-korlatok.md)).
 
 ## Tervezési döntések
 

@@ -20,13 +20,16 @@ Az alkalmazás egy működő, de tudatosan egyszerű megvalósítás. Ez a fejez
 
 **Javítás:** telepített kliens (asztali vagy mobilalkalmazás), böngészőbővítmény, vagy ellenőrizhető, aláírt kód.
 
-### 3. A helyi előzmény titkosítatlan
+### 3. A helyi tároló védelme részleges
 
-**Mi a helyzet:** az IndexedDB-ben a visszafejtett szöveg van.
+**Mi a helyzet:** az előzmény tartalma titkosított (lásd lent), de a tároló más adatai nem:
+- a partnerek nevei a `peers` és a `counters` tárolók kulcsaiban és a rekordok beszélgetés-azonosítójában olvashatók,
+- az üzenetek száma és mérete látszik,
+- az identitáskulcs nem exportálható, de a profilon belül használható.
 
-**Hatás:** a géphez és a böngészőprofilhoz hozzáférő támadó elolvashatja.
+**Hatás:** a profilhoz hozzáférő támadó megtudhatja, ki kivel beszélgetett, mikor és mennyit, a szövegekhez azonban jelszó nélkül nem fér hozzá. A jelszó elleni offline találgatás lehetséges (a PBKDF2 lassítja).
 
-**Javítás:** az előzmény titkosítása egy, a jelszóból levezetett kulccsal (pl. PBKDF2 vagy scrypt/Argon2 és AES-GCM). Ehhez a kulcsot a belépéskor kell létrehozni, és nem szabad tárolni.
+**Javítás:** a partnernevek álnevesítése egy, a jelszóból levezetett HMAC kulccsal minden tárolóban, a rekordok méretének kitöltése, a jelszótól független kulcsvédelem (pl. passkey vagy hardveres kulcs).
 
 ### 4. Nincs HTTPS
 
@@ -97,11 +100,19 @@ A dokumentáció írása közben két hiányosságot azonosítottunk, amelyeket 
 
 Megjegyzés: a feladó és a címzett azonosítója a kulcsleszármaztatásba van kötve, nem az AES-GCM kiegészítő adatába (AAD). A hatás azonos, de az AAD használata a bevettebb megoldás lenne.
 
+### A helyi előzmény titkosítatlan
+
+**A hiba:** az IndexedDB-ben a visszafejtett üzenetek szövege volt.
+
+**A javítás:** az előzmény minden rekordja AES-256-GCM-mel titkosítva kerül a lemezre, a kulcs a jelszóból készül (PBKDF2-HMAC-SHA256, 600 000 iteráció, fiókonként véletlen sóval), és csak a memóriában él. A meglévő titkosítatlan rekordokat a kliens az első belépéskor a helyükön titkosítja. Részletek: [Kriptográfiai megoldás](02-kriptografia.md).
+
+**Ellenőrzés:** az F12 → Application → IndexedDB → `messages` tárolóban a rekordok csak `conv`, `v`, `iv` és `data` mezőt tartalmaznak, olvasható szöveg nincs.
+
 ## Javasolt továbbfejlesztési sorrend
 
 1. HTTPS/WSS beállítása.
-2. A helyi előzmény titkosítása.
-3. Védekezés a találgatás és a túlterhelés ellen.
-4. Automatikus újraküldés a nem visszaigazolt üzenetekre (az újrajátszás-védelem teljessé tétele).
+2. Védekezés a találgatás és a túlterhelés ellen.
+3. Automatikus újraküldés a nem visszaigazolt üzenetekre (az újrajátszás-védelem teljessé tétele).
+4. A partnernevek álnevesítése a helyi tárolóban.
 5. Double Ratchet a forward secrecy-hez.
 6. Csoportos chat.

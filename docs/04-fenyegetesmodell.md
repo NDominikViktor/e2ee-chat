@@ -107,8 +107,8 @@ A `from` mezőt a szerver tölti ki a hitelesített munkamenet alapján, a klien
 
 ### 12. Helyi támadó
 
-- **Védelem:** a privát kulcs nem exportálható.
-- **Maradék kockázat:** a helyi előzmény **titkosítatlanul** van az IndexedDB-ben, a böngészőprofilhoz hozzáférő támadó elolvashatja. A kulcsot is tudja használni a profilon belül. Képernyőzár és lemeztitkosítás ajánlott.
+- **Védelem:** a privát kulcs nem exportálható, az előzmény pedig **titkosítva** van az IndexedDB-ben egy, a jelszóból levezetett kulccsal, amely csak a memóriában él. A lemezről (profilmásolatból, a böngésző adatmappájából) az üzenetek szövege jelszó nélkül nem olvasható ki.
+- **Maradék kockázat:** a titkosítás erőssége a jelszóétól függ (offline találgatás lehetséges, a PBKDF2 lassítja). A partnerek nevei, az üzenetek száma és mérete, a számlálók és a publikus kulcsok **titkosítatlanul** látszanak a tárolóban. A nem exportálható identitáskulcsot a profilhoz hozzáférő támadó a profilon belül használni tudja, és amíg a böngésző nyitva van, a memóriában lévő kulcs és üzenetek is hozzáférhetők. Képernyőzár és lemeztitkosítás továbbra is ajánlott.
 
 ### 13. Értesítések
 
@@ -124,5 +124,5 @@ A böngészőértesítés a lezárt képernyőn vagy a megosztott képernyőn is
 | Rosszindulatú klienskód a szervertől | **nem** |
 | Metaadatok védelme | **nem** |
 | Üzenetek újrajátszása és visszatükrözése | **igen**: észrevehető és eldobásra kerül (az eldobás és a késleltetés nem akadályozható meg) |
-| Helyi hozzáférés elleni védelem | **részben** |
+| Helyi hozzáférés elleni védelem | **részben**: az előzmény titkosított, de a partnernevek látszanak, és az identitáskulcs a profilon belül használható |
 | Forward secrecy | **nem** |
