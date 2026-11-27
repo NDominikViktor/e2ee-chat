@@ -5,7 +5,8 @@
   "type": "module",
   "main": "server/server.js",
   "scripts": {
-    "start": "node server/server.js"
+    "start": "node server/server.js",
+    "start:https": "node --env-file=.env server/server.js"
   },
   "license": "MIT",
   "dependencies": {

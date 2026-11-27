@@ -13,6 +13,8 @@ import { scrypt, randomBytes, timingSafeEqual, createPublicKey } from 'node:cryp
 import { promisify } from 'node:util';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { WebSocketServer, WebSocket } from 'ws';
+import https from 'node:https';
+import { readFileSync } from 'node:fs';
 
 const scryptAsync = promisify(scrypt);
 
@@ -23,6 +25,13 @@ const ACCOUNTS_FILE = path.join(DATA_DIR, 'users.json');
 const QUEUE_FILE = path.join(DATA_DIR, 'queue.json');
 const PORT = process.env.PORT || 3000;
 const DEBUG_RELAY = process.env.DEBUG_RELAY === '1'; // csak teszteléshez: kiírja, mit lát a szerver
+// Opcionális TLS (HTTPS és WSS): ha a két fájl útvonala meg van adva, a szerver titkosított csatornán fut
+const TLS_CERT = process.env.TLS_CERT;
+const TLS_KEY = process.env.TLS_KEY;
+const USE_TLS = Boolean(TLS_CERT && TLS_KEY);
+const tlsOptions = USE_TLS ? { cert: readFileSync(TLS_CERT), key: readFileSync(TLS_KEY) } : {};
+// Csak éles üzemben állítsd be: a böngésző a localhost minden portjára megjegyezné
+const HSTS_MAX_AGE = Number(process.env.HSTS_MAX_AGE) || 0;
 const DEBUG_TAMPER = process.env.DEBUG_TAMPER ?? ''; // csak teszt: 'replay' vagy 'reflect', rosszindulatú szerver szimulálása
 
 const MIME_TYPES = {
@@ -140,7 +149,8 @@ function securityHeaders(req) {
   const host = req.headers.host ?? '';
   // A WebSocket címét kifejezetten felvesszük (egyes böngészők a 'self'-et nem terjesztik ki ws:/wss: sémára)
   const wsOrigins = /^[\w.:[\]-]+$/.test(host) ? ` ws://${host} wss://${host}` : '';
-  return {
+  
+  const headers = {
     'Content-Security-Policy': [
       "default-src 'none'",
       "script-src 'self'",
@@ -157,9 +167,11 @@ function securityHeaders(req) {
     'Cross-Origin-Opener-Policy': 'same-origin',
     'Cross-Origin-Resource-Policy': 'same-origin',
   };
+  if (USE_TLS && HSTS_MAX_AGE > 0) headers['Strict-Transport-Security'] = `max-age=${HSTS_MAX_AGE}`;
+  return headers;
 }
 
-const server = http.createServer(async (req, res) => {
+const server = (USE_TLS ? https : http).createServer(tlsOptions, async (req, res) => {
   const headers = securityHeaders(req);
   const urlPath = new URL(req.url, 'http://localhost').pathname;
   const requested = urlPath === '/' ? '/index.html' : urlPath;
@@ -381,5 +393,5 @@ await loadQueue();
 dummyAccount = await hashPassword('dummy-password');
 
 server.listen(PORT, () => {
-  console.log(`Szerver fut: http://localhost:${PORT} (${accounts.size} fiók betöltve)`);
+    console.log(`Szerver fut: ${USE_TLS ? 'https' : 'http'}://localhost:${PORT} (${accounts.size} fiók betöltve)`);
 });
