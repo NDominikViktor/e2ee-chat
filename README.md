@@ -14,9 +14,11 @@ A szerver csak titkosított adatot lát, a titkosítás és a visszafejtés a b�
 - HKDF-fel levezetett, irányonként külön kulcsok és üzenetsorszámok az újrajátszás és a visszatükrözés ellen
 - Kulcs-ujjlenyomat és kulcsváltozás-figyelmeztetés (trust on first use)
 - Titkosított offline üzenetsor a szerveren
-- Helyi üzenet-előzmény az IndexedDB-ben
+- Helyi üzenet-előzmény az IndexedDB-ben, a jelszóból levezetett kulccsal titkosítva
 - Kézbesítési visszaigazolás (✓/✓✓), „ír...” jelzés, hangjelzés és böngészőértesítés (a szöveg nélkül)
 - Szigorú Content-Security-Policy és további biztonsági fejlécek
+- Opcionális TLS támogatás (HTTPS és WSS)
+- Sebességkorlátozás a belépésre és a regisztrációra, korlátok és lejárat az offline üzenetsorban
 
 ## Gyors indítás
 
@@ -28,6 +30,8 @@ npm start
 ```
 
 Ezután a böngészőben: <http://localhost:3000>. Két ablakkal két fiókot tudsz kipróbálni.
+
+HTTPS-sel (TLS): `npm run start:https` a tanúsítvány beállítása után, lásd a [Futtatás és tesztelés](docs/06-futtatas-es-teszteles.md) fejezetet.
 
 Részletek: [Futtatás és tesztelés](docs/06-futtatas-es-teszteles.md).
 
@@ -53,7 +57,8 @@ e2ee-chat/
 │   ├── style.css
 │   ├── client.js        # alkalmazáslogika
 │   ├── crypto.js        # kriptográfia (WebCrypto)
-│   └── keystore.js      # IndexedDB: kulcsok, partnerkulcsok, előzmény
+│   ├── keystore.js      # IndexedDB nyers elérése: kulcsok, partnerkulcsok, számlálók
+│   └── vault.js         # a helyi előzmény titkosítása (jelszóból levezetett kulcs)
 ├── docs/                # dokumentáció
 ├── data/                # futásidőben jön létre, nem része a repónak
 ├── package.json

@@ -46,5 +46,17 @@
       "x": "UfFs-ZN92PqTa66HBduIagVngQW_ra7tC_Gu_rjsX9I",
       "y": "QtkQXOXztYHYUhwEKdVTOQYLki6p5ejXcmiW0rWoTiI"
     }
+  },
+  {
+    "name": "q-rcpt",
+    "salt": "x/z63kTAmCFqWCB8edQqvg==",
+    "hash": "qHbsIjq/JqKNhPaWz5kH/aQ+q4Wkvn9JiHFxjXSbyYwAARx7hvKNjR5NeIZNyhIszei8vAE8Q6AB7tX0Nn7Glw==",
+    "publicKey": null
+  },
+  {
+    "name": "q-sender",
+    "salt": "h9GFwy1lZh/JsCEHc14w+Q==",
+    "hash": "UWHf+zDIqx7rdECOA9bjUa7KcNVnZfK6HHgTfBMIW/VaJSiPqz2WedrveKfhrkV9au3sGdRb+26nystPtn072w==",
+    "publicKey": null
   }
 ]

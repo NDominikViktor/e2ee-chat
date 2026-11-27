@@ -22,6 +22,9 @@ A szerver ezt írja ki: `Szerver fut: http://localhost:3000 (N fiók betöltve)`
 | Környezeti változó | Hatás |
 |---|---|
 | `PORT` | a szerver portja (alapértelmezett: `3000`) |
+| `TLS_CERT`, `TLS_KEY` | a tanúsítvány és a privát kulcs PEM fájljának útvonala; ha mindkettő meg van adva, a szerver HTTPS-en és WSS-en fut |
+| `HSTS_MAX_AGE` | másodperc; ha meg van adva (és a TLS be van kapcsolva), a szerver `Strict-Transport-Security` fejlécet küld. **Fejlesztői gépen ne használd**: a böngésző a `localhost` minden portjára megjegyezné |
+| `TRUST_PROXY=1` | fordított proxy mögött az IP-cím a `X-Forwarded-For` fejlécből származik. Csak megbízható proxy mögött kapcsold be, különben a támadó hamisíthatja a címét |
 | `DEBUG_RELAY=1` | a szerver kiírja a konzolra, milyen üzenetet lát (tesztelési célra: így igazolható, hogy csak titkosított adat halad át rajta) |
 | `DEBUG_TAMPER=replay` vagy `reflect` | csak teszteléshez: a szerver rosszindulatú viselkedést szimulál (az üzenetet megismétli, illetve visszaküldi a feladónak) |
 
@@ -36,6 +39,30 @@ Linux és macOS alatt:
 ```
 DEBUG_RELAY=1 npm start
 ```
+
+### HTTPS (TLS) fejlesztői gépen
+
+A WebCrypto csak biztonságos környezetben működik, a TLS pedig a jelszót és a forgalmat is védi a hálózaton. Helyi teszteléshez a legegyszerűbb az `mkcert` eszköz, amely egy helyben megbízott tanúsítványt készít (böngészőfigyelmeztetés nélkül):
+
+```
+winget install FiloSottile.mkcert
+mkcert -install
+mkdir certs
+mkcert -cert-file certs/localhost.pem -key-file certs/localhost-key.pem localhost 127.0.0.1 ::1
+```
+
+A `mkcert -install` egy helyi hitelesítésszolgáltatót vesz fel a gép megbízható tanúsítványai közé. Ennek a kulcsa a gépen marad, ne oszd meg. A `certs/` mappa privát kulcsot tartalmaz, ezért a `.gitignore`-ban szerepel.
+
+Hozz létre egy `.env` fájlt a projekt gyökerében (ez szintén a `.gitignore`-ban van):
+
+```
+TLS_CERT=certs/localhost.pem
+TLS_KEY=certs/localhost-key.pem
+```
+
+Indítás: `npm run start:https`, majd a böngészőben `https://localhost:3000`. A szerver ilyenkor csak TLS-t beszél, a `http://localhost:3000` cím nem működik.
+
+**Fontos:** a `http://` és a `https://` két külön eredet (origin), külön IndexedDB-vel. HTTPS-re váltva új identitáskulcsok készülnek, és a régi helyi előzmény csak a `http://` címen látszik tovább. A partnerek egy kulcsváltozás-figyelmeztetést láthatnak, ha egyikük még a régi címen van.
 
 ### Adatok
 
@@ -75,6 +102,11 @@ Két fiókhoz nyiss két böngészőablakot (vagy egy normál és egy inkognitó
 | 21 | Belépés után F12 → Application → IndexedDB → `e2ee-chat` → `messages` | a rekordokban csak `conv`, `v`, `iv` és `data` mező van, olvasható szöveg nincs |
 | 22 | Az oldal frissítése, újbóli belépés | a korábbi üzenetek visszatöltődnek (a kulcs a jelszóból készül, belépéskor kb. egy másodperc a levezetés) |
 | 23 | Egy régi, titkosítatlan előzménnyel rendelkező fiók első belépése | az előzmény megmarad, és titkosított formára íródik át |
+| 24 | Indítás `npm run start:https` paranccsal, majd `https://localhost:3000` megnyitása | zárszimbólum a címsorban, figyelmeztetés nélkül; a WebSocket kapcsolat `wss://` címen épül ki (F12 → Network → Socket) |
+| 25 | Ugyanekkor a `http://localhost:3000` megnyitása | nem működik (a szerver csak TLS-t beszél) |
+| 26 | 10-nél több rossz jelszóval próbált belépés ugyanarra a fiókra, mindig új kapcsolatról (a konzolból) | a próbák `rate-limited` hibát kapnak, a helyes jelszóval is, kb. 15 percig (ez a zárolási kompromisszum) |
+| 27 | 5-nél több regisztráció ugyanarról az IP-címről egy órán belül | az újabb regisztrációk `rate-limited` hibát kapnak |
+| 28 | Egy feladó 100-nál több üzenetet küld egy offline címzettnek | a 101. üzenetnél `delivery-error` (`sender-limit`), a `queue.json`-ban legfeljebb 100 elem van a feladótól |
 
 ## Képernyőképek a dokumentációhoz
 
@@ -99,4 +131,5 @@ A dolgozathoz jól használható bizonyítékok:
 | `crypto.subtle` nem definiált | az oldal nem `localhost`-on vagy HTTPS-en fut |
 | A beszélgetés „Nincs kulcs” státuszú | a partner még nem lépett be a mostani verzióval, ezért nincs feltöltött publikus kulcsa |
 | A régi `queue.json` üzenetei nem fejthetők vissza | a kulcsséma megváltozott (irányonkénti kulcsok); töröld a `data/queue.json` fájlt |
+| HTTPS-re váltás után „Kulcs megváltozott” figyelmeztetés vagy üres előzmény | a `http://` és a `https://` külön eredet, külön IndexedDB-vel, ezért új identitáskulcsok készülnek; a régi előzmény a `http://` címen marad meg. Tiszta induláshoz töröld a `data/queue.json` fájlt is |
 | Belépéskor figyelmeztetés, hogy a helyi előzmény nem olvasható | az előzmény egy korábbi jelszóval készült (például a `data/` törlése és újraregisztráció után); új előzmény indul, a régi nem állítható vissza |

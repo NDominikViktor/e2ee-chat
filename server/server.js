@@ -49,6 +49,8 @@ const MAX_FAILED_ATTEMPTS = 5; // ennyi sikertelen próbálkozás után bontjuk 
 const FAIL_DELAY_MS = 500; // minden sikertelen próbálkozás ennyit késik (lassítja a találgatást)
 const MAX_FIELD_LENGTH = 32 * 1024; // az iv és a ciphertext mező felső korlátja
 const MAX_QUEUED_PER_USER = 500; // egy címzettnek legfeljebb ennyi offline üzenet várakozhat
+const MAX_QUEUED_PER_SENDER = 100; // egy feladó ennyi üzenetet tehet egy címzett üzenetsorába
+const QUEUE_TTL_MS = 30 * 24 * 60 * 60 * 1000; // a 30 napnál régebbi offline üzenetek lejárnak
 
 // --- Fiókok: kisbetűs név -> { name, salt, hash, publicKey } ---
 
@@ -109,6 +111,20 @@ async function deliverQueued(ws, key) {
   }
   queue.delete(key);
   await saveQueue();
+}
+
+function pruneQueue() {
+  const cutoff = Date.now() - QUEUE_TTL_MS;
+  let changed = false;
+  for (const [key, list] of queue) {
+    const fresh = list.filter((e) => typeof e.ts === 'number' && e.ts >= cutoff);
+    if (fresh.length !== list.length) {
+      changed = true;
+      if (fresh.length > 0) queue.set(key, fresh);
+      else queue.delete(key);
+    }
+  }
+  if (changed) saveQueue();
 }
 
 async function hashPassword(password) {
@@ -228,9 +244,58 @@ function broadcastDirectory() {
   }
 }
 
+// --- Sebességkorlátozás (memóriában, a szerver újraindításáig él) ---
+const WINDOW_MS = 15 * 60 * 1000;           // a sikertelen belépések számlálásának időablaka
+const MAX_FAILS_PER_ACCOUNT = 10;           // fiókonként ennyi sikertelen próba után zárolás
+const MAX_FAILS_PER_IP = 20;                // IP-címenként ennyi sikertelen próba után zárolás
+const MAX_REGISTRATIONS_PER_IP = 5;         // IP-címenként ennyi regisztráció óránként
+const REGISTER_WINDOW_MS = 60 * 60 * 1000;
+const TRUST_PROXY = process.env.TRUST_PROXY === '1'; // csak megbízható fordított proxy mögött!
+
+const failsByAccount = new Map();     // kisbetűs név -> [időbélyegek]
+const failsByIp = new Map();
+const registrationsByIp = new Map();
+
+// Az ablakon belüli időbélyegek listája (a régieket eldobja)
+function recent(map, key, windowMs) {
+  const now = Date.now();
+  const list = (map.get(key) ?? []).filter((t) => now - t < windowMs);
+  if (list.length > 0) map.set(key, list);
+  else map.delete(key);
+  return list;
+}
+
+function record(map, key) {
+  const list = map.get(key) ?? [];
+  list.push(Date.now());
+  map.set(key, list);
+}
+
+function clientIp(req) {
+  const direct = req.socket.remoteAddress ?? 'unknown';
+  if (!TRUST_PROXY) return direct;
+  const forwarded = req.headers['x-forwarded-for'];
+  return typeof forwarded === 'string' ? forwarded.split(',')[0].trim() || direct : direct;
+}
+
+// A lejárt bejegyzések rendszeres törlése, hogy a számlálók ne nőjenek a végtelenségig
+setInterval(() => {
+  for (const [map, windowMs] of [
+    [failsByAccount, WINDOW_MS],
+    [failsByIp, WINDOW_MS],
+    [registrationsByIp, REGISTER_WINDOW_MS],
+  ]) {
+    for (const key of [...map.keys()]) recent(map, key, windowMs);
+  }
+}, 60_000).unref();
+
 // Sikertelen regisztráció/belépés: késleltetés, számlálás, hibaüzenet
-async function reject(ws, reason) {
+async function reject(ws, reason, accountKey = null) {
   ws.failedAttempts += 1;
+  if (reason !== 'rate-limited') {
+    record(failsByIp, ws.ip);
+    if (accountKey && reason === 'bad-credentials') record(failsByAccount, accountKey);
+  }
   await sleep(FAIL_DELAY_MS);
   send(ws, { type: 'login-error', reason });
   if (ws.failedAttempts >= MAX_FAILED_ATTEMPTS) {
@@ -253,6 +318,14 @@ async function handleAuth(ws, msg) {
     if (isRegister && password.length < MIN_PASSWORD) return await reject(ws, 'weak-password');
 
     const key = name.toLowerCase();
+        // Sebességkorlát: ha túl sok sikertelen próba volt, a jelszót ellenőrizni sem kell (olcsó elutasítás)
+    if (
+      recent(failsByIp, ws.ip, WINDOW_MS).length >= MAX_FAILS_PER_IP ||
+      recent(failsByAccount, key, WINDOW_MS).length >= MAX_FAILS_PER_ACCOUNT ||
+      (isRegister && recent(registrationsByIp, ws.ip, REGISTER_WINDOW_MS).length >= MAX_REGISTRATIONS_PER_IP)
+    ) {
+      return await reject(ws, 'rate-limited');
+    }
     let displayName = name;
 
     if (isRegister) {
@@ -262,11 +335,13 @@ async function handleAuth(ws, msg) {
       accounts.set(key, { name, salt, hash, publicKey: null });
       await saveAccounts();
       console.log(`Új fiók: ${name}`);
+      record(registrationsByIp, ws.ip);
     } else {
       const account = accounts.get(key);
       const ok = await verifyPassword(password, account ?? dummyAccount);
-      if (!account || !ok) return await reject(ws, 'bad-credentials');
+      if (!account || !ok) return await reject(ws, 'bad-credentials', key);
       displayName = account.name;
+      failsByAccount.delete(key); // a sikeres belépés törli a hibaszámlálót
     }
 
     if (users.has(key)) return await reject(ws, 'already-online');
@@ -302,7 +377,8 @@ async function handlePublishKey(ws, rawKey) {
   broadcastDirectory();
 }
 
-wss.on('connection', (ws) => {
+wss.on('connection', (ws, req) => {
+  ws.ip = clientIp(req);
   ws.userKey = null; // amíg nem jelentkezik be, nem tud üzenetet küldeni
   ws.authBusy = false;
   ws.failedAttempts = 0;
@@ -369,6 +445,11 @@ wss.on('connection', (ws) => {
       send(ws, { type: 'delivery-error', to: msg.to, reason: 'queue-full' });
       return;
     }
+        // Egy feladó nem töltheti meg egyedül a címzett üzenetsorát
+    if (pending.filter((e) => e.from === entry.from).length >= MAX_QUEUED_PER_SENDER) {
+      send(ws, { type: 'delivery-error', to: msg.to, reason: 'sender-limit' });
+      return;
+    }
     pending.push(entry);
     queue.set(targetKey, pending);
     saveQueue();
@@ -390,6 +471,8 @@ wss.on('connection', (ws) => {
 // --- Indulás ---
 await loadAccounts();
 await loadQueue();
+pruneQueue();
+setInterval(pruneQueue, 60 * 60 * 1000).unref(); // óránként újra 
 dummyAccount = await hashPassword('dummy-password');
 
 server.listen(PORT, () => {

@@ -49,7 +49,8 @@ Teljes védelmet a forgalom mintázata ellen csak kitöltés és álüzenetek (c
 ### 1. Passzív hálózati megfigyelő
 
 - **Védelem:** az üzenetek titkosítottak, a megfigyelő csak `iv` és `ciphertext` mezőket lát.
-- **Hiányosság:** a fejlesztői környezet sima HTTP/WS-t használ, így a **jelszó titkosítatlanul** megy át a hálózaton, és a megfigyelő a metaadatot is látja. Éles használathoz **HTTPS/WSS kötelező**.
+- **Védelem:** a szerver **TLS-sel** (HTTPS és WSS) is indítható. Ekkor a jelszó, a címzett neve és a teljes forgalom titkosított csatornán megy, a hálózati megfigyelő csak a kapcsolat tényét, az időzítését és a méretét látja. A TLS a kliens kódját is védi az útközbeni módosítás ellen.
+- **Maradék kockázat:** TLS nélkül (ez az alapértelmezett fejlesztői mód) a jelszó és a metaadat titkosítatlanul látszik, és a kliens kódját útközben módosítani lehet. Éles használathoz a **TLS kötelező**, ajánlottan fordított proxy (pl. Caddy) mögött, hiteles tanúsítvánnyal. A szerver üzemeltetője a TLS-sel sem veszti el a metaadat-rálátást.
 
 ### 2. Kíváncsi szerver
 
@@ -79,8 +80,8 @@ Ez a legfontosabb korlát, és a szakdolgozatban nyíltan ki kell mondani: a sze
 
 ### 6. Jelszótalálgatás
 
-- **Védelem:** scrypt hash sóval, minden sikertelen próbálkozás fél másodperccel késik, egy kapcsolaton 5 sikertelen próba után a szerver bontja a kapcsolatot, a jelszó legalább 8 karakter.
-- **Maradék kockázat:** a korlát **kapcsolatonként** érvényes, a támadó újra tud csatlakozni. Fiókra vagy IP-címre vonatkozó korlátozás nincs.
+- **Védelem:** scrypt hash sóval, minden sikertelen próbálkozás fél másodperccel késik, egy kapcsolaton 5 sikertelen próba után a szerver bontja a kapcsolatot, a jelszó legalább 8 karakter. Emellett **időablakos korlát** van: 15 percen belül fiókonként 10, IP-címenként 20 sikertelen próba után a szerver a jelszót ellenőrizni sem hajlandó (olcsó elutasítás), és IP-címenként óránként legfeljebb 5 regisztrációt fogad el.
+- **Maradék kockázat:** a fiókonkénti korlát lehetővé teszi, hogy egy támadó **kizárja** a jogos felhasználót (zárolási DoS). Az IP-cím szerinti korlát NAT mögött több felhasználót is érinthet, és kevésbé hatékony, ha a támadó sok címről dolgozik (proxyk, botnet). A számlálók memóriában vannak, a szerver újraindításakor nullázódnak. Fordított proxy mögött a `TRUST_PROXY=1` beállítással a szerver a `X-Forwarded-For` fejlécből veszi az IP-címet, ezt csak megbízható proxy mögött szabad bekapcsolni.
 
 ### 7. Felhasználónevek kiderítése
 
@@ -102,8 +103,8 @@ A `from` mezőt a szerver tölti ki a hitelesített munkamenet alapján, a klien
 
 ### 11. Túlterhelés
 
-- **Védelem:** a WebSocket üzenetek legfeljebb 64 KB-osak, az `iv` és a `ciphertext` mező hossza korlátozott, egy címzett offline üzenetsora legfeljebb 500 elemű, a belépési próbák lassítottak.
-- **Maradék kockázat:** egy rosszindulatú felhasználó **megtöltheti más felhasználó üzenetsorát**, így a címzettnek szánt további offline üzenetek elutasításra kerülnek.
+- **Védelem:** a WebSocket üzenetek legfeljebb 64 KB-osak, az `iv` és a `ciphertext` mező hossza korlátozott, egy címzett offline üzenetsora legfeljebb 500 elemű, **egy feladó legfeljebb 100 elemet tehet bele**, a 30 napnál régebbi üzenetek lejárnak, a belépési és regisztrációs próbák korlátozottak.
+- **Maradék kockázat:** több rosszindulatú felhasználó együtt még megtöltheti egy címzett üzenetsorát (5 feladó × 100 üzenet). Az **online üzenetküldésnek nincs sebességkorlátja**: egy bejelentkezett felhasználó nagy sebességgel küldhet üzeneteket.
 
 ### 12. Helyi támadó
 

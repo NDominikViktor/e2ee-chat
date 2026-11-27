@@ -31,13 +31,13 @@ Az alkalmazás egy működő, de tudatosan egyszerű megvalósítás. Ez a fejez
 
 **Javítás:** a partnernevek álnevesítése egy, a jelszóból levezetett HMAC kulccsal minden tárolóban, a rekordok méretének kitöltése, a jelszótól független kulcsvédelem (pl. passkey vagy hardveres kulcs).
 
-### 4. Nincs HTTPS
+### 4. A TLS használata nem kikényszerített
 
-**Mi a helyzet:** a fejlesztői szerver sima HTTP-n és WS-en fut.
+**Mi a helyzet:** a szerver képes TLS-re (HTTPS és WSS), de alapértelmezésben sima HTTP-n indul, és nincs automatikus átirányítás vagy tanúsítvány-kezelés.
 
-**Hatás:** a jelszó és a metaadat a hálózaton titkosítatlanul látszik, és a kliens kódját útközben is módosíthatnák.
+**Hatás:** TLS nélkül a jelszó és a metaadat a hálózaton titkosítatlanul látszik, és a kliens kódját útközben is módosíthatnák.
 
-**Javítás:** TLS (HTTPS és WSS), például egy fordított proxy mögött. Éles használathoz kötelező. A WebCrypto amúgy is csak biztonságos környezetben (`https` vagy `localhost`) érhető el.
+**Javítás:** éles üzemben fordított proxy (pl. Caddy) mögött, hiteles tanúsítvánnyal és kikényszerített HTTPS-sel; a `Strict-Transport-Security` fejléc bekapcsolása (a `HSTS_MAX_AGE` változóval). A WebCrypto amúgy is csak biztonságos környezetben (`https` vagy `localhost`) érhető el, ezért más gépről az alkalmazás TLS nélkül nem is működik.
 
 ### 5. Metaadat
 
@@ -45,11 +45,13 @@ Az alkalmazás egy működő, de tudatosan egyszerű megvalósítás. Ez a fejez
 
 **Javítás:** üzenetek kitöltése (padding) rögzített méretre; a kapcsolati minta elrejtése (pl. sealed sender, mix hálózat) jóval összetettebb.
 
-### 6. Védekezés a találgatás és a túlterhelés ellen
+### 6. A sebességkorlátozás részleges
 
-**Mi a helyzet:** a belépési korlát csak kapcsolatonként érvényes, és egy felhasználó megtöltheti másét offline üzenetsorát.
+**Mi a helyzet:** a belépési és regisztrációs korlátok, valamint az offline üzenetsor korlátai megvannak (lásd lent), de az **online üzenetküldésnek** nincs sebességkorlátja, a fiókonkénti korlát zárolási támadásra ad lehetőséget, és a számlálók csak memóriában élnek.
 
-**Javítás:** fiókonkénti és IP-cím alapú korlátozás, zárolás időablakkal, az üzenetsor korlátozása feladónként, a régi üzenetek lejárata.
+**Hatás:** egy bejelentkezett felhasználó elárasztással terhelheti a szervert, egy támadó pedig ideiglenesen kizárhat egy fiókot a belépésből.
+
+**Javítás:** üzenetsebesség-korlát kapcsolatonként (token bucket), a zárolás kifinomítása (például a korábban sikeresen használt IP-címekről érkező belépések kivételezése), a számlálók tartós tárolása, kihívás (CAPTCHA) ismételt hibák után.
 
 ### 7. Az újrajátszás elleni védelem részleges
 
@@ -108,10 +110,18 @@ Megjegyzés: a feladó és a címzett azonosítója a kulcsleszármaztatásba va
 
 **Ellenőrzés:** az F12 → Application → IndexedDB → `messages` tárolóban a rekordok csak `conv`, `v`, `iv` és `data` mezőt tartalmaznak, olvasható szöveg nincs.
 
+### Találgatás és az offline üzenetsor megtöltése
+
+**A hiba:** a belépési korlát csak kapcsolatonként érvényes volt (újracsatlakozással megkerülhető), és egy felhasználó egymaga megtölthette más üzenetsorát.
+
+**A javítás:** 15 perces időablakban fiókonként 10 és IP-címenként 20 sikertelen belépés után a szerver olcsón elutasít (a jelszót nem is ellenőrzi), a regisztráció IP-címenként óránként 5-re korlátozott, egy feladó legfeljebb 100 üzenetet tehet egy címzett üzenetsorába, és a 30 napnál régebbi offline üzenetek lejárnak.
+
+**Ellenőrzés:** lásd a 26-28. tesztet a [Futtatás és tesztelés](06-futtatas-es-teszteles.md) fejezetben.
+
 ## Javasolt továbbfejlesztési sorrend
 
-1. HTTPS/WSS beállítása.
-2. Védekezés a találgatás és a túlterhelés ellen.
+1. A TLS kikényszerítése éles üzemben (fordított proxy, hiteles tanúsítvány, HSTS).
+2. Üzenetsebesség-korlát az online küldésre.
 3. Automatikus újraküldés a nem visszaigazolt üzenetekre (az újrajátszás-védelem teljessé tétele).
 4. A partnernevek álnevesítése a helyi tárolóban.
 5. Double Ratchet a forward secrecy-hez.

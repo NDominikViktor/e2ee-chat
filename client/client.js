@@ -801,6 +801,7 @@ async function handleServerMessage(event) {
       if (conv) {
         const texts = {
           'queue-full': 'Az üzenet nem lett elmentve, a partner üzenetsora megtelt.',
+          'sender-limit': 'Túl sok olvasatlan üzenetet küldtél ennek a partnernek, várj amíg elolvasta.',
           unknown: 'Az üzenet nem kézbesíthető, ismeretlen címzett.',
         };
         const entry = { kind: 'system', text: texts[msg.reason] ?? 'Az üzenet nem kézbesíthető.' };
